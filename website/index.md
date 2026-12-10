@@ -34,7 +34,7 @@ cd MyApp && ryn dev
 
 ## Reference
 
-- [API Reference](api/toc.yml): generated from the XML doc comments of the `Ryn.*` assemblies.
+- [API Reference](xref:Ryn): generated from the XML doc comments of the `Ryn.*` assemblies.
 - [`window.__ryn` JS API](js-api.md): every function the injected bridge exposes to your frontend.
 - [Plugin commands](commands/index.md): per-plugin capability reference generated from `[RynCommand]` attributes.
 - [`ryn.json` JSON Schema](schema/ryn.schema.json): editor autocomplete for your capability file.

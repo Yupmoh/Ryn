@@ -1,11 +1,4 @@
 {
-  "rules": {
-    // The two source generators (Ryn.Ipc.Generator, Ryn.Callbacks.Generator) are netstandard2.0
-    // analyzer assemblies; docfx builds them but cannot load them with its own Roslyn, which
-    // emits one FailedToResolveAnalyzer warning per referencing project. Harmless for metadata
-    // extraction, so they are logged as info to keep the docs build signal clean.
-    "FailedToResolveAnalyzer": "info"
-  },
   "metadata": [
     {
       "src": [
@@ -35,6 +28,9 @@
       ],
       "dest": "api",
       "properties": {
+        // website/tools/build.sh builds the source generators in Release first; docfx loads
+        // them from that output so generated public API is part of the reference.
+        "Configuration": "Release",
         "GenerateDocumentationFile": "true",
         "TreatWarningsAsErrors": "false"
       },
@@ -60,7 +56,7 @@
         "src": "."
       },
       {
-        "files": ["docs/**.md", "docs/migrations/**.md", "docs/toc.yml"],
+        "files": ["docs/**.md", "docs/toc.yml"],
         "exclude": ["docs/plan/**"],
         "src": ".."
       },
