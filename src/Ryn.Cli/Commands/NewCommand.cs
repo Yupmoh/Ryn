@@ -438,6 +438,7 @@ internal static partial class NewCommand
 
     private static string GetRynJson() => """
         {
+          "$schema": "https://yupmoh.github.io/Ryn/schema/ryn.schema.json",
           "capabilities": {
             "app": true
           }
