@@ -167,8 +167,8 @@ public sealed class RynOptions
 
     /// <summary>
     /// URL to navigate to on startup. Mutually exclusive with <see cref="Html"/> and <see cref="ContentDirectory"/>.
-    /// In a debug build launched by <c>ryn dev</c> with a configured dev server, the URL from the
-    /// <c>RYN_DEV_URL</c> dev-handshake variable overrides whatever is set here (CMP-07, docs/dev-loop.md).
+    /// In a debug build launched by <c>ryn dev</c> with a configured dev server, the <c>http</c> loopback URL
+    /// from the <c>RYN_DEV_URL</c> dev-handshake variable overrides whatever is set here (CMP-07, docs/dev-loop.md).
     /// </summary>
     public Uri? Url { get => _url; set => Set(ref _url, value); }
 

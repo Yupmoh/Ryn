@@ -1,6 +1,6 @@
+using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
-using System.Diagnostics;
 using System.Reflection;
 using System.Security.Cryptography;
 using Microsoft.Extensions.Logging;
@@ -30,7 +30,9 @@ namespace Ryn.Core.Internal;
 /// <para>
 /// Even then the listener binds <c>127.0.0.1</c> only (never reachable off-host) and every request
 /// must carry the per-run token before anything is dispatched, so a local process that guessed the
-/// port cannot trigger reloads (or flood them) without the token.
+/// port cannot trigger reloads without the token. The handshake variables are removed from the
+/// process environment as soon as they are read (see <see cref="ProcessHandshake"/>), so nothing the
+/// app spawns inherits them.
 /// </para>
 /// </remarks>
 internal static class DevReload
@@ -43,19 +45,49 @@ internal static class DevReload
 
     /// <summary>
     /// Environment variable carrying the dev-server URL the webview should load when <c>ryn dev</c>
-    /// started a configured frontend dev server (<c>dev.url</c> in <c>ryn.json</c>). Honored only on
-    /// the same dev-launch terms as the reload channel; see <see cref="ReadDevUrl"/>.
+    /// started a configured frontend dev server (<c>dev.url</c> in <c>ryn.json</c>). Honored only in a
+    /// debug build and only for an <c>http</c> loopback URL; see <see cref="ReadDevUrl"/>.
     /// </summary>
     public const string UrlVariable = "RYN_DEV_URL";
 
-    /// <summary>The parsed dev-launch handshake, as read from the environment.</summary>
+    /// <summary>The reload-channel part of the dev-launch handshake, as read from the environment.</summary>
     public readonly record struct Settings(int Port, string Token);
 
     /// <summary>
-    /// Reads the dev-launch handshake from <paramref name="getEnvironmentVariable"/>. Returns null when
-    /// the app was not launched by <c>ryn dev</c> (either variable missing) or the values are malformed
-    /// (port out of 1..65535, or an empty token), a malformed handshake is treated exactly like an
-    /// absent one: no channel.
+    /// Everything <c>ryn dev</c> hands the app at launch: the reload channel (null when absent or
+    /// malformed) and the dev-server URL (null when absent, malformed or not loopback).
+    /// </summary>
+    public readonly record struct Handshake(Settings? Reload, Uri? DevUrl);
+
+    private static readonly Lazy<Handshake> s_processHandshake = new(() =>
+        Capture(Environment.GetEnvironmentVariable, name => Environment.SetEnvironmentVariable(name, null)));
+
+    /// <summary>
+    /// The handshake this process was launched with, captured on first use. Capturing removes the
+    /// variables from the process environment, in every build configuration, so the reload token, the
+    /// port and the dev URL never reach a process the app spawns (Shell plugin commands, PTY
+    /// terminals, sidecars all build their child environment from the process environment).
+    /// </summary>
+    public static Handshake ProcessHandshake => s_processHandshake.Value;
+
+    /// <summary>
+    /// Reads the handshake through <paramref name="getEnvironmentVariable"/>, then removes all three
+    /// variables through <paramref name="removeEnvironmentVariable"/> whether or not they were valid.
+    /// </summary>
+    public static Handshake Capture(Func<string, string?> getEnvironmentVariable, Action<string> removeEnvironmentVariable)
+    {
+        var handshake = new Handshake(ReadSettings(getEnvironmentVariable), ReadDevUrl(getEnvironmentVariable));
+        removeEnvironmentVariable(PortVariable);
+        removeEnvironmentVariable(TokenVariable);
+        removeEnvironmentVariable(UrlVariable);
+        return handshake;
+    }
+
+    /// <summary>
+    /// Reads the reload channel settings from <paramref name="getEnvironmentVariable"/>. Returns null
+    /// when the app was not launched by <c>ryn dev</c> (either variable missing) or the values are
+    /// malformed (port out of 1..65535, or an empty token): a malformed handshake is treated exactly
+    /// like an absent one, no channel.
     /// </summary>
     public static Settings? ReadSettings(Func<string, string?> getEnvironmentVariable)
     {
@@ -72,8 +104,11 @@ internal static class DevReload
     }
 
     /// <summary>
-    /// Parses <see cref="UrlVariable"/> into an absolute http/https URL, or null when unset/invalid.
-    /// Callers must still apply the dev-launch gate (<see cref="IsDebugHost"/>) before honoring it.
+    /// Parses <see cref="UrlVariable"/> into an absolute <c>http</c> loopback URL (<c>localhost</c>,
+    /// <c>127.0.0.1</c>, <c>[::1]</c>), or null when unset, invalid or pointing anywhere else. The
+    /// window trusts the dev URL's origin for IPC, so a stray variable must never be able to hand a
+    /// remote origin the IPC bridge. Loopback <c>http</c> is also the only external URL the window
+    /// wires IPC for. Callers must still apply the debug-build gate (<see cref="IsDebugHost"/>).
     /// </summary>
     public static Uri? ReadDevUrl(Func<string, string?> getEnvironmentVariable)
     {
@@ -82,7 +117,8 @@ internal static class DevReload
             return null;
 
         if (!Uri.TryCreate(text, UriKind.Absolute, out var url) ||
-            (url.Scheme != Uri.UriSchemeHttp && url.Scheme != Uri.UriSchemeHttps))
+            url.Scheme != Uri.UriSchemeHttp ||
+            !(url.IsLoopback || url.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase)))
             return null;
 
         return url;
@@ -92,7 +128,7 @@ internal static class DevReload
     /// True when the host executable is a debug build (the same development-host signal the capability
     /// loader uses). This is the release gate for every dev-only channel: a Release build reports
     /// false here (no <c>DebuggableAttribute</c>, or the optimizer is enabled), so the reload listener
-    /// never starts and <see cref="UrlVariable"/> is ignored.
+    /// never starts and <see cref="UrlVariable"/> is ignored. Any failure reads as "not debug".
     /// </summary>
     public static bool IsDebugHost(Func<Assembly?> getEntryAssembly)
     {
@@ -107,208 +143,283 @@ internal static class DevReload
             return false;
         }
     }
-
 }
 
 /// <summary>
 /// The app side of the dev reload channel: a loopback TCP listener that accepts single-line reload
-/// requests from <c>ryn dev</c>. Created via <see cref="TryStart"/>, which returns null unless the
-/// dev-launch gate passes (see <see cref="DevReload"/> for the exact terms).
+/// requests from <c>ryn dev</c>. Created via <see cref="TryStart(Action, ILogger?)"/>, which returns
+/// null unless the dev-launch gate passes (see <see cref="DevReload"/> for the exact terms).
 /// </summary>
+/// <remarks>
+/// One dedicated thread multiplexes the listening socket and every open connection with
+/// <see cref="Socket.Select"/>, so a client that connects and stays silent, trickles bytes, or floods
+/// connections never blocks the request <c>ryn dev</c> sends: each connection has a whole-request
+/// deadline, the number of open connections is capped (the oldest is dropped first), and a request
+/// longer than a token is rejected. A request can only ever trigger the reload callback.
+/// </remarks>
 internal sealed partial class DevReloadListener : IDisposable
 {
-    private const int MaxRequestLength = 128; // token + newline; anything longer is garbage
-    private const int ReadTimeoutMs = 2_000;
+    // A request is the token plus a newline; anything longer is garbage.
+    private const int MaxRequestBytes = 128;
 
-    private readonly TcpListener _listener;
+    // Budget for a whole request (connect to newline), not per read, so a trickling client cannot hold
+    // a connection slot for longer than this.
+    private const int RequestTimeoutMs = 1_000;
+
+    // Connections read concurrently. Accepting beyond the cap drops the oldest open connection, so idle
+    // or slow sockets can never crowd out the one ryn dev just opened.
+    private const int MaxOpenConnections = 16;
+
+    // Upper bound on one Select wait: deadlines are enforced and Dispose is observed at least this often.
+    private const int PollIntervalMicroseconds = 100_000;
+
+    private readonly Socket _listenSocket;
     private readonly byte[] _expectedToken;
     private readonly Action _reload;
     private readonly ILogger _logger;
-    private readonly Thread _acceptThread;
+    private readonly Thread _thread;
     private volatile bool _disposed;
 
-    private DevReloadListener(TcpListener listener, string token, Action reload, ILogger logger)
+    private DevReloadListener(Socket listenSocket, string token, Action reload, ILogger logger)
     {
-        _listener = listener;
+        _listenSocket = listenSocket;
         _expectedToken = System.Text.Encoding.ASCII.GetBytes(token);
         _reload = reload;
         _logger = logger;
-        // Accept loop on a dedicated thread: it blocks on AcceptTcpClient for the app's lifetime and
-        // must not starve the thread pool (see the repo convention for blocking loops).
-        _acceptThread = new Thread(AcceptLoop)
+        // Blocking socket work runs on a dedicated thread for the app's lifetime, never the thread pool.
+        _thread = new Thread(Run)
         {
             Name = "Ryn.DevReloadListener",
             IsBackground = true,
         };
     }
 
+    /// <summary>The loopback port the listener is bound to.</summary>
+    internal int Port => ((IPEndPoint)_listenSocket.LocalEndPoint!).Port;
+
     /// <summary>
-    /// Starts the dev reload listener, or returns null when the channel must not exist: the app was
-    /// not launched by <c>ryn dev</c> (dev variables absent or malformed) or this is not a debug
-    /// build. <paramref name="reload"/> is invoked (from the listener thread) for each authorized
-    /// request; it is responsible for marshalling onto the UI thread.
+    /// Starts the dev reload listener for this process's <see cref="DevReload.ProcessHandshake"/>, or
+    /// returns null when the channel must not exist: the app was not launched by <c>ryn dev</c> (dev
+    /// variables absent or malformed) or this is not a debug build. <paramref name="reload"/> is invoked
+    /// on the listener thread for each authorized request and must only post work to the UI thread.
     /// </summary>
     public static DevReloadListener? TryStart(Action reload, ILogger? logger = null) =>
-        TryStart(
-            reload,
-            Environment.GetEnvironmentVariable,
-            Assembly.GetEntryAssembly,
-            logger);
+        TryStart(reload, DevReload.ProcessHandshake.Reload, Assembly.GetEntryAssembly, logger);
 
-    /// <summary>Test seam for <see cref="TryStart(Action, ILogger?)"/>: injects the environment read and the entry assembly.</summary>
+    /// <summary>Test seam for <see cref="TryStart(Action, ILogger?)"/>: injects the handshake and the entry assembly.</summary>
     internal static DevReloadListener? TryStart(
         Action reload,
-        Func<string, string?> getEnvironmentVariable,
+        DevReload.Settings? settings,
         Func<Assembly?> getEntryAssembly,
         ILogger? logger = null)
     {
-        var settings = DevReload.ReadSettings(getEnvironmentVariable);
-        if (settings is null)
+        if (settings is not { } handshake || !DevReload.IsDebugHost(getEntryAssembly))
             return null;
 
-        if (!DevReload.IsDebugHost(getEntryAssembly))
-            return null;
+        logger ??= NullLogger.Instance;
 
-        // Declared outside try (CA2000): the listener's ownership transfers to the DevReloadListener,
-        // which disposes it; a bind failure disposes it here via the finally.
-        TcpListener? listener = new TcpListener(IPAddress.Loopback, settings.Value.Port);
+        // Declared outside try (CA2000): ownership transfers to the DevReloadListener, which disposes
+        // it; a bind failure disposes it here via the finally.
+        Socket? socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
         try
         {
-            listener.Start();
+            socket.Bind(new IPEndPoint(IPAddress.Loopback, handshake.Port));
+            socket.Listen(MaxOpenConnections);
+            // Non-blocking: Select reports readiness, so Accept/Receive never stall the loop on a peer
+            // that vanished between the two calls.
+            socket.Blocking = false;
 
-            var channel = new DevReloadListener(listener, settings.Value.Token, reload, logger ?? NullLogger.Instance);
-            listener = null; // ownership transferred to the channel
-            channel._acceptThread.Start();
-            Log.Listening(channel._logger, settings.Value.Port);
-            return channel;
+            var listener = new DevReloadListener(socket, handshake.Token, reload, logger);
+            socket = null; // ownership transferred to the listener
+            listener._thread.Start();
+            Log.Listening(logger, handshake.Port);
+            return listener;
         }
-        catch (Exception ex) when (ex is SocketException or IOException)
+        catch (SocketException ex)
         {
             // The port `ryn dev` reserved for us was taken between the pick and this bind. Log and run
             // without the channel: the CLI falls back to restart-on-change, so dev still works.
-            Log.BindFailed(logger ?? NullLogger.Instance, settings.Value.Port, ex);
+            Log.BindFailed(logger, handshake.Port, ex);
             return null;
         }
         finally
         {
-            listener?.Dispose();
+            socket?.Dispose();
         }
     }
 
-    private void AcceptLoop()
+    private void Run()
     {
+        var open = new List<Connection>(MaxOpenConnections);
+        var readable = new List<Socket>(MaxOpenConnections + 1);
         try
         {
             while (!_disposed)
             {
-                TcpClient client;
-                try
+                readable.Clear();
+                readable.Add(_listenSocket);
+                foreach (var connection in open)
+                    readable.Add(connection.Socket);
+
+                Socket.Select(readable, null, null, PollIntervalMicroseconds);
+
+                // Service connections first (newest last), then accept, so a connection accepted in this
+                // pass is read in the next one rather than looked up in a stale readiness list.
+                for (var i = open.Count - 1; i >= 0; i--)
                 {
-                    client = _listener.AcceptTcpClient();
-                }
-                catch (Exception ex) when (ex is SocketException or ObjectDisposedException or InvalidOperationException)
-                {
-                    // Listener stopped (Dispose), unwind quietly. A SocketException mid-life is also
-                    // terminal for the loop; the CLI falls back to restart-on-change.
-                    if (!_disposed)
-                        Log.AcceptFailed(_logger, ex);
-                    return;
+                    var connection = open[i];
+                    if (readable.Contains(connection.Socket) && Service(connection))
+                    {
+                        connection.Socket.Dispose();
+                        open.RemoveAt(i);
+                    }
                 }
 
-                HandleClient(client);
-                client.Dispose();
+                if (readable.Contains(_listenSocket))
+                    Accept(open);
+
+                var now = Environment.TickCount64;
+                for (var i = open.Count - 1; i >= 0; i--)
+                {
+                    if (now >= open[i].Deadline)
+                    {
+                        open[i].Socket.Dispose();
+                        open.RemoveAt(i);
+                    }
+                }
             }
         }
-#pragma warning disable CA1031 // A dev listener must never crash the host app; any failure is logged and the CLI falls back to restart-on-change.
-        catch (Exception ex)
+        catch (Exception ex) when ((ex is ObjectDisposedException or SocketException) && _disposed)
         {
-            // The accept loop must never take the app down: it is a dev-only convenience. Any
-            // failure here is terminal for the loop, and the CLI falls back to restart-on-change.
-            Log.AcceptLoopFailed(_logger, ex);
+            // Dispose closed the listening socket under Select/Accept: normal shutdown.
         }
-#pragma warning restore CA1031
-
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            // A dev-only convenience must never take the app down. The loop is over; ryn dev falls back
+            // to restarting the app on the next frontend change.
+            Log.LoopFailed(_logger, ex);
+        }
+        finally
+        {
+            foreach (var connection in open)
+                connection.Socket.Dispose();
+        }
     }
 
-    private void HandleClient(TcpClient client)
+    private void Accept(List<Connection> open)
+    {
+        Socket socket;
+        try
+        {
+            socket = _listenSocket.Accept();
+        }
+        catch (SocketException ex) when (!_disposed)
+        {
+            // The peer vanished between readiness and accept (WouldBlock/aborted), or the process is out
+            // of descriptors. Skip it; back off briefly on anything unexpected so a persistent failure
+            // cannot spin this thread.
+            if (ex.SocketErrorCode is not (SocketError.WouldBlock or SocketError.ConnectionAborted or SocketError.ConnectionReset or SocketError.Interrupted))
+            {
+                Log.AcceptFailed(_logger, ex);
+                Thread.Sleep(PollIntervalMicroseconds / 1_000);
+            }
+
+            return;
+        }
+
+        socket.Blocking = false;
+        if (open.Count == MaxOpenConnections)
+        {
+            open[0].Socket.Dispose();
+            open.RemoveAt(0);
+        }
+
+        open.Add(new Connection(socket, Environment.TickCount64 + RequestTimeoutMs));
+    }
+
+    /// <summary>Reads what is available on <paramref name="connection"/>; true when the connection is finished.</summary>
+    private bool Service(Connection connection)
+    {
+        int read;
+        try
+        {
+            read = connection.Socket.Receive(connection.Buffer, connection.Length, MaxRequestBytes - connection.Length, SocketFlags.None);
+        }
+        catch (SocketException ex)
+        {
+            return ex.SocketErrorCode != SocketError.WouldBlock;
+        }
+
+        if (read == 0)
+            return true; // closed before sending a full line
+
+        var start = connection.Length;
+        connection.Length += read;
+        var newline = Array.IndexOf(connection.Buffer, (byte)'\n', start, read);
+        if (newline >= 0)
+        {
+            Reply(connection.Socket, Handle(connection.Buffer.AsSpan(0, newline)));
+            return true;
+        }
+
+        if (connection.Length < MaxRequestBytes)
+            return false;
+
+        Reply(connection.Socket, "DENIED"); // over-length line: reject rather than buffer without bound
+        return true;
+    }
+
+    private string Handle(ReadOnlySpan<byte> presentedToken)
+    {
+        // Constant-time compare so request timing does not leak the token byte-by-byte.
+        if (!CryptographicOperations.FixedTimeEquals(presentedToken, _expectedToken))
+            return "DENIED";
+
+        try
+        {
+            _reload();
+            return "OK";
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            // A failing reload is reported to ryn dev (which then restarts the app) and never ends the loop.
+            Log.ReloadFailed(_logger, ex);
+            return "FAILED";
+        }
+    }
+
+    private static void Reply(Socket socket, string reply)
     {
         try
         {
-            var stream = client.GetStream();
-            client.ReceiveTimeout = ReadTimeoutMs;
-            client.SendTimeout = ReadTimeoutMs;
-
-            var authorized = TryReadLine(stream, out var line) && IsAuthorized(line);
-            WriteReply(stream, authorized ? "OK" : "DENIED");
-
-            if (authorized)
-                _reload();
+            // A few bytes into a fresh connection's empty send buffer: never blocks.
+            socket.Send(System.Text.Encoding.ASCII.GetBytes(reply + "\n"));
         }
-        catch (Exception ex) when (ex is IOException or SocketException or ObjectDisposedException)
+        catch (SocketException)
         {
-            // A dropped client is never interesting: ryn dev retries on the next change.
-            Log.ClientFailed(_logger, ex);
+            // The peer already left; nothing to tell it.
         }
     }
 
-    /// <summary>Reads a single newline-terminated line (bounded), or false when the peer sends none.</summary>
-    private static bool TryReadLine(NetworkStream stream, out string line)
-    {
-        line = string.Empty;
-        var buffer = new byte[1];
-        Span<byte> accumulator = stackalloc byte[MaxRequestLength];
-        var length = 0;
-
-        while (length < MaxRequestLength)
-        {
-            int read;
-            try
-            {
-                read = stream.Read(buffer);
-            }
-            catch (IOException)
-            {
-                return false; // read timeout, no line arrived
-            }
-
-            if (read == 0)
-                return false;
-
-            if (buffer[0] == (byte)'\n')
-            {
-                line = System.Text.Encoding.ASCII.GetString(accumulator[..length]);
-                return true;
-            }
-
-            accumulator[length++] = buffer[0];
-        }
-
-        return false; // over-length line: reject rather than buffer without bound
-    }
-
-    private bool IsAuthorized(string line)
-    {
-        // Constant-time compare so request timing does not leak the token byte-by-byte.
-        var presented = System.Text.Encoding.ASCII.GetBytes(line);
-        return presented.Length == _expectedToken.Length &&
-               CryptographicOperations.FixedTimeEquals(presented, _expectedToken);
-    }
-
-    private static void WriteReply(NetworkStream stream, string reply)
-    {
-        var bytes = System.Text.Encoding.ASCII.GetBytes(reply + "\n");
-        stream.Write(bytes);
-    }
-
+    /// <summary>
+    /// Stops listening. The thread notices within one poll interval and closes any open connections;
+    /// it is a background thread, so app shutdown never waits on it.
+    /// </summary>
     public void Dispose()
     {
         if (_disposed)
             return;
 
         _disposed = true;
-        _listener.Stop();
-        // The accept thread is a background thread blocked in AcceptTcpClient; Stop() unblocks it with
-        // a socket exception, so it exits on its own, no join needed at app shutdown.
+        _listenSocket.Dispose();
+    }
+
+    private sealed class Connection(Socket socket, long deadline)
+    {
+        public Socket Socket { get; } = socket;
+        public long Deadline { get; } = deadline;
+        public byte[] Buffer { get; } = new byte[MaxRequestBytes];
+        public int Length { get; set; }
     }
 
     private static partial class Log
@@ -319,13 +430,13 @@ internal sealed partial class DevReloadListener : IDisposable
         [LoggerMessage(Level = LogLevel.Warning, Message = "Could not bind the dev reload listener on port {port}; reload requests will restart the app instead")]
         public static partial void BindFailed(ILogger logger, int port, Exception exception);
 
-        [LoggerMessage(Level = LogLevel.Warning, Message = "Dev reload listener stopped accepting connections")]
+        [LoggerMessage(Level = LogLevel.Debug, Message = "Dev reload listener could not accept a connection")]
         public static partial void AcceptFailed(ILogger logger, Exception exception);
 
-        [LoggerMessage(Level = LogLevel.Error, Message = "Dev reload listener accept loop terminated unexpectedly")]
-        public static partial void AcceptLoopFailed(ILogger logger, Exception exception);
+        [LoggerMessage(Level = LogLevel.Warning, Message = "Dev reload request could not reload the page")]
+        public static partial void ReloadFailed(ILogger logger, Exception exception);
 
-        [LoggerMessage(Level = LogLevel.Debug, Message = "Dev reload client connection failed")]
-        public static partial void ClientFailed(ILogger logger, Exception exception);
+        [LoggerMessage(Level = LogLevel.Error, Message = "Dev reload listener stopped unexpectedly; frontend changes will restart the app instead")]
+        public static partial void LoopFailed(ILogger logger, Exception exception);
     }
 }

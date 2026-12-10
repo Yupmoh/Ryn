@@ -204,6 +204,7 @@ public sealed partial class RynApplication : IAsyncDisposable
             // Dev-only reload channel (CMP-07): `ryn dev` reaches the running app over loopback to
             // reload the page in place on a wwwroot change. TryStart returns null unless this process
             // was launched with the dev handshake variables AND this is a debug build, so shipped
+            // apps never open it. The callback only posts the reload to the UI thread.
             devReloadListener = DevReloadListener.TryStart(
                 () => host.RunOnUi(() => host.MainWindow?.ReloadContent()),
                 _logger);

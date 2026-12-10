@@ -131,9 +131,11 @@ public sealed class RynApplicationBuilder
 
         // Dev-launch URL override (CMP-07): when `ryn dev` started a configured frontend dev server
         // (dev.url in ryn.json) it passes the URL in the RYN_DEV_URL environment variable so the
-        // webview opens the dev server without any code change in the app. Honored only for a debug
-        // host launched that way: a Release build ignores the variable entirely (see DevReload).
-        if (DevReload.ReadDevUrl(Environment.GetEnvironmentVariable) is { } devUrl
+        // webview opens the dev server without any code change in the app. Honored only in a debug
+        // build and only for an http loopback URL (see DevReload.ReadDevUrl). Reading the handshake
+        // here, before any plugin runs, also strips it from the process environment in every build so
+        // processes the app spawns never inherit the reload token.
+        if (DevReload.ProcessHandshake.DevUrl is { } devUrl
             && DevReload.IsDebugHost(Assembly.GetEntryAssembly))
             options.Url = devUrl;
 
