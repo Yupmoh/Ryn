@@ -376,15 +376,6 @@ public sealed class NewCommandTests : IDisposable
     }
 
     [Fact]
-    public void New_TemplateEqualsForm_IsAccepted()
-    {
-        var result = RunCli("new", "EqFormApp", "--template=vue");
-
-        result.ExitCode.Should().Be(0, because: $"--template=vite style assignment should parse. stderr: {result.StdErr}");
-        File.Exists(Path.Combine(_tempDir, "EqFormApp", "frontend", "src", "App.vue")).Should().BeTrue();
-    }
-
-    [Fact]
     public void New_TemplateFlagWithoutValue_IsRejected()
     {
         var result = RunCli("new", "NoValApp", "--template");

@@ -123,10 +123,6 @@ internal static class Program
                 continue;
             }
 
-            // The `--flag=value` form carries its own value; it consumes nothing.
-            if (spec.IsValueFlagAssignment(arg))
-                continue;
-
             error = $"Unknown option '{arg}' for 'ryn {spec.Name}'.";
             return false;
         }
@@ -191,18 +187,6 @@ internal static class Program
         internal bool IsBooleanFlag(string arg) => Contains(BooleanFlags, arg);
 
         internal bool IsValueFlag(string arg) => Contains(ValueFlags, arg);
-
-        // The `--flag=value` form of a value flag: valid, and it consumes no following token.
-        internal bool IsValueFlagAssignment(string arg)
-        {
-            foreach (var flag in ValueFlags)
-            {
-                if (arg.StartsWith(flag + "=", StringComparison.Ordinal))
-                    return true;
-            }
-
-            return false;
-        }
 
         internal void PrintHelp() => Console.WriteLine(Usage);
 
