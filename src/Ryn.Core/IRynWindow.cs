@@ -61,6 +61,10 @@ public interface IRynWindow
     public void RevokeIpcOrigin(string origin);
     /// <summary>Evaluates a JavaScript expression in the webview and returns the result.</summary>
     public ValueTask<string> EvaluateJavaScriptAsync(string script, CancellationToken cancellationToken = default);
+    /// <summary>Brings the window to the user: shows it if hidden, restores it if minimized, focuses it, and
+    /// brings the app to the front. The single-instance path calls this on the main window when a second
+    /// launch arrives.</summary>
+    public void Activate();
     /// <summary>Closes the window synchronously.</summary>
     public void Close();
     /// <summary>Minimizes the window.</summary>

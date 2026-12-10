@@ -227,6 +227,22 @@ public sealed unsafe class RynWindow : IRynWindow, IDisposable
 
     public void Close() => RunOnUi(() => { if (_window != null) Saucer.saucer_window_close(_window); });
 
+    /// <inheritdoc />
+    public void Activate() => RunOnUi(() =>
+    {
+        if (_window == null) return;
+        // A hidden window (e.g. a tray app's) is shown and an iconified one restored; focus alone does
+        // neither on every platform.
+        if (Saucer.saucer_window_visible(_window) == 0)
+            Saucer.saucer_window_show(_window);
+        if (Saucer.saucer_window_minimized(_window) != 0)
+            Saucer.saucer_window_set_minimized(_window, 0);
+        Saucer.saucer_window_focus(_window);
+        // saucer orders the window front but does not activate the process (see RefitWebView), so a
+        // terminal-launched binary would otherwise stay behind the active app.
+        if (OperatingSystem.IsMacOS()) MacOsAppActivation.Activate();
+    });
+
     /// <summary>
     /// Requests an orderly close from any thread, used by the graceful-shutdown hook
     /// (<see cref="IRynApplicationLifetime.RequestShutdown"/> / <see cref="RynApplication.RequestShutdown"/>).

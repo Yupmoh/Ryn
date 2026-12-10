@@ -59,6 +59,7 @@ internal sealed class DeferredRynWindow(RynWindowAccessor accessor) : IRynWindow
     public void RevokeIpcOrigin(string origin) => Live.RevokeIpcOrigin(origin);
     public ValueTask<string> EvaluateJavaScriptAsync(string script, CancellationToken cancellationToken = default) => Live.EvaluateJavaScriptAsync(script, cancellationToken);
     public void Close() => Live.Close();
+    public void Activate() => Live.Activate();
     public void Minimize() => Live.Minimize();
     public void ToggleMaximize() => Live.ToggleMaximize();
     public void SetMaximized(bool maximized) => Live.SetMaximized(maximized);
