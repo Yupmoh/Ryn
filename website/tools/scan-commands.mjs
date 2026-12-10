@@ -264,13 +264,19 @@ function parseMethod(code, start) {
   for (const raw of splitTopLevel(code.slice(open + 1, close))) {
     const parameter = stripLeadingAttributes(raw);
     if (parameter === null) return null;
-    const withoutDefault = parameter.split("=")[0].trim();
-    const words = withoutDefault.split(/\s+/).filter((w) => !parameterModifiers.has(w));
+    const [withoutDefault, ...defaultValue] = parameter.split("=");
+    const words = withoutDefault.trim().split(/\s+/).filter((w) => !parameterModifiers.has(w));
     const name = words.pop();
     const type = words.join(" ");
     if (!name || !type || !/^@?[A-Za-z_]\w*$/.test(name)) return null;
     if (injectedParameterTypes.has(simpleTypeName(type))) continue;
-    args.push(name.replace(/^@/, ""));
+    // Mirrors the generated router: the JSON key is the camelCased parameter name, and a missing
+    // argument is accepted when the parameter has a default or a nullable type.
+    const bare = name.replace(/^@/, "");
+    args.push({
+      name: bare[0].toLowerCase() + bare.slice(1),
+      optional: defaultValue.length > 0 || type.endsWith("?"),
+    });
   }
 
   return { name: nameMatch[1], returnType: jsReturnType(returnType), args };
@@ -289,9 +295,11 @@ function summaryAbove(lines, codeLines, lineIndex) {
   const summary = parts.join(" ").match(/<summary>([\s\S]*?)<\/summary>/);
   if (!summary) return null;
   const text = summary[1]
-    .replace(/<see\s+(?:cref|href)="(?:\w:)?([^"]+)"\s*\/>/g, (_, ref) => ref.replace(/\(.*$/, "").split(".").pop())
-    .replace(/<see\s+langword="([^"]+)"\s*\/>/g, "$1")
-    .replace(/<(?:paramref|typeparamref)\s+name="([^"]+)"\s*\/>/g, "$1")
+    .replace(/<c>([\s\S]*?)<\/c>/g, "`$1`")
+    .replace(/<see\s+cref="(?:\w:)?([^"]+)"\s*\/>/g, (_, ref) => `\`${ref.replace(/\(.*$/, "").split(".").pop()}\``)
+    .replace(/<see\s+href="([^"]+)"\s*\/>/g, "$1")
+    .replace(/<see\s+langword="([^"]+)"\s*\/>/g, "`$1`")
+    .replace(/<(?:paramref|typeparamref)\s+name="([^"]+)"\s*\/>/g, "`$1`")
     .replace(/<[^>]+>/g, " ")
     .replace(/\s+/g, " ")
     .trim();
@@ -385,6 +393,8 @@ if (commands.length === 0) {
 const knownPrefixOrder = [
   "window",
   "fs",
+  "store",
+  "http",
   "dialog",
   "clipboard",
   "shell",
@@ -423,7 +433,7 @@ const escapeCell = (text) => text.replaceAll("|", "\\|");
 function pageFor(prefix, list) {
   const rows = list
     .map((c) => {
-      const args = c.args.length > 0 ? c.args.map((a) => `\`${a}\``).join(", ") : "&mdash;";
+      const args = c.args.length > 0 ? c.args.map((a) => `\`${a.name}${a.optional ? "?" : ""}\``).join(", ") : "&mdash;";
       const returns = c.returnType ? `\`${escapeCell(c.returnType)}\`` : "`null`";
       const description = c.summary ? escapeCell(c.summary) : "";
       return `| [\`${c.command}\`](https://github.com/Yupmoh/Ryn/blob/main/${c.file}#L${c.line}) | ${args} | ${returns} | ${description} |`;
@@ -436,8 +446,9 @@ function pageFor(prefix, list) {
 > (see <https://github.com/Yupmoh/Ryn/blob/main/website/tools/scan-commands.mjs>).
 > Do not edit by hand. Invoke these from JavaScript with
 > \`window.__ryn.invoke("...", args)\`, where \`args\` is an object keyed by the argument
-> names below; the promise resolves with the JSON form of the listed C# type (\`null\` for
-> commands that return nothing). Grant them by adding the \`${prefix}\` capability to your
+> names below (\`?\` marks an argument you may omit); the promise resolves with the JSON form
+> of the listed C# type (\`null\` for commands that return nothing). Grant them by adding the
+> \`${prefix}\` capability to your
 > app's \`ryn.json\` (see the
 > [capabilities guide](../../docs/capabilities.md)).
 
