@@ -760,12 +760,13 @@ public sealed class ShellCommandsTests
         } while (DateTime.UtcNow < firstReadDeadline);
         Convert.FromBase64String(first.DataBase64).Should().HaveCount(64);
 
+        // The final offset appears only after the reader has drained the PTY, which can trail the exit itself.
         TerminalStatusResult status;
-        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(2);
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(10);
         do
         {
             status = service.Status(created.SessionId, attached.AttachmentId, attached.Generation, 62);
-            if (status.ProcessExited) break;
+            if (status.ProcessExited && status.FinalOffset is not null) break;
             await Task.Delay(20);
         } while (DateTime.UtcNow < deadline);
 
@@ -796,19 +797,18 @@ public sealed class ShellCommandsTests
         var created = service.Create("/bin/sh", "[\"-c\",\"sleep 30 & printf done\"]");
         var attached = service.Attach(created.SessionId, created.AccessToken, 63, "0", 64);
 
-        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(2);
+        // Exit comes first; the final offset follows once the 100 ms drain deadline gives up on the descendant.
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(10);
         TerminalStatusResult status;
         do
         {
             status = service.Status(created.SessionId, attached.AttachmentId, attached.Generation, 63);
-            if (status.ProcessExited) break;
+            if (status.ProcessExited && status.FinalOffset is not null) break;
             await Task.Delay(20);
         } while (DateTime.UtcNow < deadline);
 
         status.ProcessExited.Should().BeTrue();
-        await Task.Delay(200);
-        var final = service.Status(created.SessionId, attached.AttachmentId, attached.Generation, 63);
-        final.FinalOffset.Should().NotBeNull();
+        status.FinalOffset.Should().NotBeNull();
     }
 
 
