@@ -229,6 +229,31 @@ public sealed class EndToEndDispatchTests
         result.Should().Be("\"Array\"");
     }
 
+    [Theory]
+    [InlineData("{}", "\"Undefined\"")]
+    [InlineData("{\"data\":null}", "\"Undefined\"")]
+    [InlineData("{\"data\":{\"k\":1}}", "\"Object\"")]
+    [InlineData("{\"data\":\"text\"}", "\"String\"")]
+    [InlineData("{\"data\":0}", "\"Number\"")]
+    public async Task InspectOptional_MissingOrNullBindsDefault_PresentPassesThrough(string args, string expected)
+    {
+        var dispatcher = BuildDispatcher();
+
+        var result = await dispatcher.DispatchAsync("inspectOptional", JsonArgs(args));
+
+        result.Should().Be(expected);
+    }
+
+    [Fact]
+    public async Task Inspect_RequiredJsonElement_StillRejectsAMissingArgument()
+    {
+        var dispatcher = BuildDispatcher();
+
+        var act = () => dispatcher.DispatchAsync("inspect", JsonArgs("{}")).AsTask();
+
+        await act.Should().ThrowAsync<RynIpcArgumentException>().WithMessage("*required argument is missing*");
+    }
+
     // ── Command not found ────────────────────────────────────────────
 
     [Fact]
@@ -395,6 +420,10 @@ public sealed class E2ETestCommands
 
     [RynCommand]
     public static string Inspect(JsonElement data) => data.ValueKind.ToString();
+
+    // Optional JsonElement: a missing or JSON-null "data" binds default(JsonElement) (Undefined).
+    [RynCommand("inspectOptional")]
+    public static string InspectOptional(JsonElement data = default) => data.ValueKind.ToString();
 
     [RynCommand("status")]
     public static string GetStatus() => "ok";

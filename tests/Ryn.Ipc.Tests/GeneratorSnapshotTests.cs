@@ -188,6 +188,25 @@ public sealed class GeneratorSnapshotTests
     }
 
     [Fact]
+    public Task OptionalJsonElementParameter()
+    {
+        var source = """
+            using System.Text.Json;
+            using Ryn.Ipc;
+
+            namespace TestApp;
+
+            public class OptionalDataCommands
+            {
+                [RynCommand]
+                public static string Describe(string name, JsonElement extra = default) => name;
+            }
+            """;
+
+        return VerifyGenerator(source);
+    }
+
+    [Fact]
     public Task ArrayParameter()
     {
         var source = """

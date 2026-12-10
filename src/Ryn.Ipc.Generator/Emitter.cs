@@ -400,8 +400,8 @@ internal static class Emitter
         // a MISSING arg binds the C# default literal if one exists (GEN-02), otherwise throws.
         if (p.HasDefault)
         {
-            // JsonElement parameters never reach here: a JsonElement default is not expressible in C#, so
-            // HasExplicitDefaultValue is only ever true for the value/string/complex kinds handled by read.
+            // JsonElement parameters never reach here: the optional `JsonElement x = default` form returns
+            // early above, so HasDefault is only ever true here for the value/string/complex kinds handled by read.
             EmitNullArgGuardForPresent(sb, p, index, camelName, commandName);
             sb.AppendLine($"                var __p{index} = !__has{index} ? {p.DefaultLiteral} : {read};");
             return;
