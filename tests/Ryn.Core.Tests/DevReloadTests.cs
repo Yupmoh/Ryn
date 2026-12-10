@@ -1,6 +1,8 @@
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
+using System.Reflection;
+using System.Reflection.Emit;
 using System.Text;
 using FluentAssertions;
 using Ryn.Core.Internal;
@@ -21,6 +23,19 @@ public sealed class DevReloadTests
         entries.ToDictionary(e => e.Key, e => e.Value);
 
     private static string ValidToken => new('a', 32);
+
+    /// <summary>
+    /// A stand-in entry assembly built the way a Debug app is (JIT optimizer disabled), so the gate and
+    /// listener tests hold whether this test project itself is built Debug or Release.
+    /// </summary>
+    private static readonly Assembly DebugHostAssembly = AssemblyBuilder.DefineDynamicAssembly(
+        new AssemblyName("Ryn.DevReloadTests.DebugHost"),
+        AssemblyBuilderAccess.Run,
+        [
+            new CustomAttributeBuilder(
+                typeof(DebuggableAttribute).GetConstructor([typeof(DebuggableAttribute.DebuggingModes)])!,
+                [DebuggableAttribute.DebuggingModes.Default | DebuggableAttribute.DebuggingModes.DisableOptimizations]),
+        ]);
 
     [Fact]
     public void ReadSettings_MissingVariables_ReturnsNull()
@@ -71,8 +86,8 @@ public sealed class DevReloadTests
     [Fact]
     public void IsDebugHost_DebugAssembly_ReturnsTrue()
     {
-        // Test assemblies are built Debug: the entry-assembly DebuggableAttribute check must accept them.
-        DevReload.IsDebugHost(() => typeof(DevReloadTests).Assembly).Should().BeTrue();
+        // A Debug app's entry assembly carries DebuggableAttribute with the JIT optimizer disabled.
+        DevReload.IsDebugHost(() => DebugHostAssembly).Should().BeTrue();
     }
 
     [Fact]
@@ -335,7 +350,7 @@ public sealed class DevReloadTests
     [Fact]
     public void TryStart_MissingHandshake_ReturnsNull()
     {
-        using var listener = DevReloadListener.TryStart(() => { }, settings: null, () => typeof(DevReloadTests).Assembly);
+        using var listener = DevReloadListener.TryStart(() => { }, settings: null, () => DebugHostAssembly);
 
         listener.Should().BeNull("an app not launched by ryn dev must not open a listener");
     }
@@ -362,14 +377,14 @@ public sealed class DevReloadTests
         using var listener = DevReloadListener.TryStart(
             () => { },
             new DevReload.Settings(port, ValidToken),
-            () => typeof(DevReloadTests).Assembly);
+            () => DebugHostAssembly);
 
         listener.Should().BeNull("a lost bind race must leave the app running without the channel");
     }
 
     /// <summary>Starts a listener for a debug host on an ephemeral loopback port.</summary>
     private static DevReloadListener StartDebugListener(Action reload) =>
-        DevReloadListener.TryStart(reload, new DevReload.Settings(0, ValidToken), () => typeof(DevReloadTests).Assembly)
+        DevReloadListener.TryStart(reload, new DevReload.Settings(0, ValidToken), () => DebugHostAssembly)
         ?? throw new InvalidOperationException("a debug host with the dev handshake must open the channel");
 
     /// <summary>Connects to the listener, sends <paramref name="token"/> plus a newline, and reads the reply line.</summary>
