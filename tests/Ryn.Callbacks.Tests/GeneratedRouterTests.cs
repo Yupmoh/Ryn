@@ -1,5 +1,6 @@
 using FluentAssertions;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Ryn.Core;
 using Xunit;
 
@@ -91,6 +92,62 @@ public sealed class GeneratedRouterTests
             Permission: WebViewPermissionKind.Geolocation,
             Origin: new Uri("https://example.test"));
         permission(permissionContext).Should().Be(WebViewPermissionDecision.Deny);
+    }
+
+    [Fact]
+    public void AddRynCallbacks_WithoutAnyCallbackGroup_WarnsThatNoCallbackWillRun()
+    {
+        using var logs = new RecordingLoggerProvider();
+        using var services = new ServiceCollection()
+            .AddLogging(builder => builder.AddProvider(logs))
+            .AddRynCallbacks()
+            .BuildServiceProvider();
+
+        // The application resolves the handler delegates at startup, which is what builds the dispatcher.
+        _ = services.GetRequiredService<WebViewNavigatingHandler>();
+
+        logs.Warnings.Should().ContainSingle()
+            .Which.Should().Contain("services.Add<ClassName>()");
+    }
+
+    [Fact]
+    public void AddRynCallbacks_WithRegisteredCallbackGroup_DoesNotWarn()
+    {
+        using var logs = new RecordingLoggerProvider();
+        using var services = new ServiceCollection()
+            .AddLogging(builder => builder.AddProvider(logs))
+            .AddRynCallbacks()
+            .AddGeneratedCallbackHandlers()
+            .BuildServiceProvider();
+
+        _ = services.GetRequiredService<WebViewNavigatingHandler>();
+
+        logs.Warnings.Should().BeEmpty();
+    }
+
+    private sealed class RecordingLoggerProvider : ILoggerProvider
+    {
+        public List<string> Warnings { get; } = [];
+
+        public ILogger CreateLogger(string categoryName) => new RecordingLogger(Warnings);
+
+        public void Dispose()
+        {
+        }
+
+        private sealed class RecordingLogger(List<string> warnings) : ILogger
+        {
+            public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+            public bool IsEnabled(LogLevel logLevel) => true;
+
+            public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+                Func<TState, Exception?, string> formatter)
+            {
+                if (logLevel >= LogLevel.Warning)
+                    warnings.Add(formatter(state, exception));
+            }
+        }
     }
 }
 
