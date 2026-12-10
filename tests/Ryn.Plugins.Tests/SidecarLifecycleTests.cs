@@ -355,6 +355,34 @@ public sealed class SidecarLifecycleTests : IAsyncLifetime
         manager.GetStatus(new SidecarId("update")).State.Should().Be(SidecarState.Stopped);
     }
 
+    [LinuxFact]
+    public async Task StopForUpdateStopsKeepRunningProcessWhoseModuleCacheMissedTheExecutable()
+    {
+        // Process.Start returns before exec has mapped the new image, so a /proc/<pid>/maps read in that window
+        // finds no modules and the Process object caches the empty list. Recreate that cached state on the
+        // retained Process deterministically before the manager captures the owned identity.
+        var manager = CreateManager(Definition(
+            "module-cache",
+            "while :; do sleep 1; done",
+            readiness: new SidecarCallbackReadinessProbe(static (context, _) =>
+            {
+                EmptyCachedModules(context.Process!);
+                return ValueTask.CompletedTask;
+            }),
+            identity: TokenIdentity(),
+            externalConnector: new SidecarCallbackExternalConnector(static (_, _) =>
+                ValueTask.FromResult<SidecarProcessIdentity?>(null)),
+            keepRunning: true));
+        var started = await manager.StartAsync(new SidecarId("module-cache"));
+        var processId = started.Identity!.ProcessId;
+        started.Identity.ExecutablePath.Should().Be(new FileInfo($"/proc/{processId}/exe").LinkTarget);
+
+        await manager.StopForUpdateAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(10));
+
+        IsRunning(processId).Should().BeFalse();
+        manager.GetStatus(new SidecarId("module-cache")).State.Should().Be(SidecarState.Stopped);
+    }
+
     [UnixFact]
     public async Task StopForUpdatePermanentlyRejectsConcurrentAndLaterLaunches()
     {
@@ -874,6 +902,16 @@ public sealed class SidecarLifecycleTests : IAsyncLifetime
             .GetValue(managed);
     }
 
+    private static void EmptyCachedModules(Process process)
+    {
+        // Process.Modules is cached until Refresh(); empty the cached collection in place.
+        var modules = process.Modules;
+        var innerList = (System.Collections.ArrayList)typeof(System.Collections.ReadOnlyCollectionBase)
+            .GetProperty("InnerList", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+            .GetValue(modules)!;
+        innerList.Clear();
+        process.MainModule.Should().BeNull();
+    }
 
     private static SidecarCallbackIdentity TokenIdentity() =>
         new(static (context, _) => ValueTask.FromResult(context.InstanceToken));
@@ -928,6 +966,15 @@ public sealed class SidecarLifecycleTests : IAsyncLifetime
         {
             if (OperatingSystem.IsWindows())
                 Skip = "Unix shell lifecycle fixture.";
+        }
+    }
+
+    private sealed class LinuxFactAttribute : FactAttribute
+    {
+        public LinuxFactAttribute()
+        {
+            if (!OperatingSystem.IsLinux())
+                Skip = "Linux /proc process identity fixture.";
         }
     }
 

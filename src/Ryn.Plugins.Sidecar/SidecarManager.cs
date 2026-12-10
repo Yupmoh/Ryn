@@ -889,8 +889,10 @@ public sealed class SidecarManager : ISidecarManager
             return startTime == identity.StartTimeUtc &&
                 string.Equals(identity.InstanceToken, sidecar.InstanceToken, StringComparison.Ordinal);
         }
-        catch (InvalidOperationException)
+        catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException)
         {
+            // The image path can stop resolving (for example "/path (deleted)" after the binary is replaced).
+            // An identity that cannot be confirmed is a mismatch: never signal a process we cannot verify.
             return false;
         }
     }
@@ -916,9 +918,17 @@ public sealed class SidecarManager : ISidecarManager
     {
         try
         {
+            // On Linux, Process.MainModule parses /proc/<pid>/maps. Process.Start returns as soon as exec closes
+            // the CLOEXEC status pipe, which is before the kernel maps the new image, so a first read can find no
+            // executable mapping; the Process object then caches that empty module list for its lifetime and every
+            // later identity check reports a null executable. The kernel sets /proc/<pid>/exe before the pipe
+            // closes, and readlink reads it fresh on every call.
+            if (OperatingSystem.IsLinux())
+                return new FileInfo($"/proc/{process.Id}/exe").LinkTarget;
             return process.MainModule?.FileName;
         }
-        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException)
+        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or
+            NotSupportedException or IOException or UnauthorizedAccessException)
         {
             return null;
         }
