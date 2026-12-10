@@ -306,14 +306,14 @@ public sealed class NewCommandTests : IDisposable
     /// <summary>
     /// `ryn new --template react|vue|svelte` scaffolds a <c>frontend/</c> Vite project for the named
     /// framework with the same C# backend as the plain scaffold (only Program.cs switches to the
-    /// dev-server variant). The builds and IPC behavior are verified by the acceptance harness;
-    /// these pin the generated file set per framework.
+    /// dev-server variant), and its production build typechecks before bundling. The npm builds and
+    /// IPC behavior are verified by the acceptance harness; these pin the generated contract.
     /// </summary>
     [Theory]
-    [InlineData("react", "main.tsx", "App.tsx", null)]
-    [InlineData("vue", "main.ts", "App.vue", "scripts/vue-tsc.cjs")]
-    [InlineData("svelte", "main.ts", "App.svelte", "svelte.config.js")]
-    public void New_FrameworkTemplate_CreatesFrameworkFrontend(string template, string entry, string component, string? extraFile)
+    [InlineData("react", "main.tsx", "App.tsx", "tsc && vite build")]
+    [InlineData("vue", "main.ts", "App.vue", "vue-tsc && vite build")]
+    [InlineData("svelte", "main.ts", "App.svelte", "svelte-check --tsconfig ./tsconfig.json && vite build")]
+    public void New_FrameworkTemplate_CreatesFrameworkFrontend(string template, string entry, string component, string buildScript)
     {
         var projectName = "FrameworkApp";
         var result = RunCli("new", projectName, "--template", template);
@@ -325,14 +325,10 @@ public sealed class NewCommandTests : IDisposable
 
         // The framework's package.json carries the framework-specific dependency set.
         var packageJson = File.ReadAllText(Path.Combine(frontendDir, "package.json"));
-        var frameworkDepMarker = template switch
-        {
-            "react" => "\"react\": \"^",
-            "vue" => "\"vue\": \"^",
-            _ => "\"svelte\": \"^",
-        };
-        packageJson.Should().Contain(frameworkDepMarker);
+        packageJson.Should().Contain($"\"{template}\": \"^");
         packageJson.Should().Contain("\"dev\": \"vite\"", because: "ryn dev auto-detects the vite dev script");
+        packageJson.Should().Contain($"\"build\": \"{buildScript}\"",
+            because: "a type error in the scaffolded TypeScript must fail the production build");
 
         // The Vite config builds into ../wwwroot so production runs serve the built assets.
         File.ReadAllText(Path.Combine(frontendDir, "vite.config.ts"))
@@ -344,8 +340,6 @@ public sealed class NewCommandTests : IDisposable
 
         File.Exists(Path.Combine(frontendDir, "src", entry)).Should().BeTrue($"src/{entry} should exist");
         File.Exists(Path.Combine(frontendDir, "src", component)).Should().BeTrue($"src/{component} should exist");
-        if (extraFile is not null)
-            File.Exists(Path.Combine(frontendDir, extraFile)).Should().BeTrue($"{extraFile} should exist");
 
         // Typed window.__ryn declarations ship with every template.
         var dts = File.ReadAllText(Path.Combine(frontendDir, "src", "ryn.d.ts"));

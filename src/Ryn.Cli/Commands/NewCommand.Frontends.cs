@@ -163,20 +163,17 @@ internal static partial class NewCommand
     {
         var frontendDir = Path.Combine(targetDir, "frontend");
         var srcDir = Path.Combine(frontendDir, "src");
-        var scriptsDir = Path.Combine(frontendDir, "scripts");
 
         Directory.CreateDirectory(frontendDir);
         Directory.CreateDirectory(srcDir);
-        Directory.CreateDirectory(scriptsDir);
 
         File.WriteAllText(Path.Combine(frontendDir, "package.json"), WithLowerName(GetVuePackageJson(), name));
         File.WriteAllText(Path.Combine(frontendDir, "vite.config.ts"), GetVueViteConfig());
         File.WriteAllText(Path.Combine(frontendDir, "tsconfig.json"), GetVueTsConfig());
         File.WriteAllText(Path.Combine(frontendDir, "index.html"), WithName(GetFrameworkIndexHtml("main.ts"), name));
-        File.WriteAllText(Path.Combine(frontendDir, "scripts", "vue-tsc.cjs"), GetVueTscShim());
         File.WriteAllText(Path.Combine(srcDir, "main.ts"), GetVueMainTs());
         File.WriteAllText(Path.Combine(srcDir, "App.vue"), WithName(GetVueAppSfc(), name));
-        File.WriteAllText(Path.Combine(srcDir, "ryn.d.ts"), GetVueRynDts());
+        File.WriteAllText(Path.Combine(srcDir, "ryn.d.ts"), GetFrameworkRynDts());
     }
 
     private static void ScaffoldSvelteFrontend(string targetDir, string name)
@@ -220,20 +217,13 @@ internal static partial class NewCommand
         .Replace(EntryToken, entry, StringComparison.Ordinal);
 
     /// <summary>
-    /// Typed declarations for the <c>window.__ryn</c> bridge Ryn injects into every page it loads.
-    /// Kept in sync with the bridge implementation in Ryn.Core (RynWebView.BuildBridgeScript):
-    /// <c>invoke</c> posts a command and resolves with the C# return value (or rejects on IPC
-    /// timeout/error); <c>on</c>/<c>off</c> manage client-side event subscriptions delivered via the
-    /// host-driven <c>_emit</c> (e.g. the <c>fileDrop</c> event). <c>_emit</c>/<c>_ipcBase</c>/the
-    /// host-driven <c>eval</c> are implementation details, not page API, so they are not declared.
+    /// Declarations for the <c>window.__ryn</c> page API, shared by every Vite-family scaffold. They mirror
+    /// the bridge Ryn.Core injects (RynWebView.BuildBridgeScript): <c>invoke</c> resolves with the command's
+    /// JSON result and rejects on an IPC error or timeout; <c>on</c>/<c>off</c> manage listeners for
+    /// host-emitted events. The bridge's <c>_emit</c>/<c>_ipcBase</c>/<c>eval</c> are host plumbing,
+    /// not page API, so they are not declared.
     /// </summary>
-    private static string GetFrameworkRynDts() => """
-        /// <reference types="vite/client" />
-
-        /**
-         * Typed declarations for the `window.__ryn` bridge that Ryn injects into every page it loads.
-         * The runtime implementation lives in Ryn.Core (RynWebView.BuildBridgeScript).
-         */
+    private const string RynBridgeDeclarations = """
         interface RynBridge {
           invoke(command: string, args?: Record<string, unknown>): Promise<unknown>
           on(event: string, callback: (data: unknown) => void): void
@@ -245,6 +235,17 @@ internal static partial class NewCommand
         }
         """;
 
+    /// <summary><c>src/ryn.d.ts</c> for the React/Vue/Svelte scaffolds: Vite client types plus the bridge.</summary>
+    private static string GetFrameworkRynDts() => $$"""
+        /// <reference types="vite/client" />
+
+        /**
+         * Typed declarations for the `window.__ryn` bridge that Ryn injects into every page it loads.
+         * The runtime implementation lives in Ryn.Core (RynWebView.BuildBridgeScript).
+         */
+        {{RynBridgeDeclarations}}
+        """;
+
     // ── React ────────────────────────────────────────────────────────────────
 
     private static string GetReactPackageJson() => """
@@ -254,7 +255,7 @@ internal static partial class NewCommand
           "type": "module",
           "scripts": {
             "dev": "vite",
-            "build": "tsc -b && vite build",
+            "build": "tsc && vite build",
             "preview": "vite preview"
           },
           "dependencies": {
@@ -362,9 +363,8 @@ internal static partial class NewCommand
 
     // ── Vue ──────────────────────────────────────────────────────────────────
 
-    // TypeScript 7 (the native-port line) removed the classic compiler API vue-tsc 3.x needs, so the
-    // build typechecks .vue SFCs through vue-tsc pointed at @typescript/typescript6 — the same
-    // wiring proven in samples/VueApp. Mirrored in scripts/vue-tsc.cjs below.
+    // vue-tsc drives the classic TypeScript compiler API, which TypeScript 7 no longer ships, so this
+    // template stays on TypeScript 6 (as create-vite's vue-ts template does).
     private static string GetVuePackageJson() => """
         {
           "name": "__RYN_PROJECT_NAME__",
@@ -372,17 +372,15 @@ internal static partial class NewCommand
           "type": "module",
           "scripts": {
             "dev": "vite",
-            "typecheck": "tsc -b && node scripts/vue-tsc.cjs -b",
-            "build": "npm run typecheck && vite build",
+            "build": "vue-tsc && vite build",
             "preview": "vite preview"
           },
           "dependencies": {
             "vue": "^3.5.47"
           },
           "devDependencies": {
-            "@typescript/typescript6": "^6.0.2",
             "@vitejs/plugin-vue": "^6.1.1",
-            "typescript": "~7.0.2",
+            "typescript": "~6.0.3",
             "vite": "^8.4.2",
             "vue-tsc": "^3.4.1"
           }
@@ -423,15 +421,6 @@ internal static partial class NewCommand
           },
           "include": ["src/**/*.ts", "src/**/*.vue", "src/ryn.d.ts"]
         }
-        """;
-
-    private static string GetVueTscShim() => """
-        #!/usr/bin/env node
-
-        const { run } = require('vue-tsc');
-
-        // vue-tsc 3.x requires the classic TypeScript compiler API removed in TypeScript 7.
-        run(require.resolve('@typescript/typescript6/lib/tsc'));
         """;
 
     private static string GetVueMainTs() => """
@@ -480,33 +469,10 @@ internal static partial class NewCommand
         </template>
         """;
 
-    private static string GetVueRynDts() => """
-        /// <reference types="vite/client" />
-
-        // Shim for editors running plain tsc (vue-tsc derives real types from the SFCs).
-        declare module '*.vue' {
-          import type { DefineComponent } from 'vue'
-          const component: DefineComponent<{}, {}, any>
-          export default component
-        }
-
-        /**
-         * Typed declarations for the `window.__ryn` bridge that Ryn injects into every page it loads.
-         * The runtime implementation lives in Ryn.Core (RynWebView.BuildBridgeScript).
-         */
-        interface RynBridge {
-          invoke(command: string, args?: Record<string, unknown>): Promise<unknown>
-          on(event: string, callback: (data: unknown) => void): void
-          off(event: string, callback: (data: unknown) => void): void
-        }
-
-        interface Window {
-          __ryn: RynBridge
-        }
-        """;
-
     // ── Svelte ───────────────────────────────────────────────────────────────
 
+    // svelte-check (the .svelte typechecker) supports TypeScript 5 and 6 only, so this template stays on
+    // TypeScript 6 (as create-vite's svelte-ts template does).
     private static string GetSveltePackageJson() => """
         {
           "name": "__RYN_PROJECT_NAME__",
@@ -514,13 +480,14 @@ internal static partial class NewCommand
           "type": "module",
           "scripts": {
             "dev": "vite",
-            "build": "vite build",
+            "build": "svelte-check --tsconfig ./tsconfig.json && vite build",
             "preview": "vite preview"
           },
           "devDependencies": {
             "@sveltejs/vite-plugin-svelte": "^7.3.3",
             "svelte": "^5.60.2",
-            "typescript": "~7.0.2",
+            "svelte-check": "^4.7.9",
+            "typescript": "~6.0.3",
             "vite": "^8.4.2"
           }
         }
