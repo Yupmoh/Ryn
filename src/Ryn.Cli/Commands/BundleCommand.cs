@@ -105,7 +105,7 @@ internal static class BundleCommand
         return 0;
     }
 
-    private static int CreateMacAppBundle(string projectDir, string projectName, string publishDir, ReadOnlySpan<string> args)
+    internal static int CreateMacAppBundle(string projectDir, string projectName, string publishDir, ReadOnlySpan<string> args)
     {
         var bundleDir = Path.Combine(projectDir, "bin", "bundle", $"{projectName}.app");
         var contentsDir = Path.Combine(bundleDir, "Contents");
@@ -123,7 +123,7 @@ internal static class BundleCommand
 #pragma warning disable CA1308 // Bundle identifiers require lowercase by convention
         var bundleId = $"com.ryn.{projectName.ToLowerInvariant()}";
 #pragma warning restore CA1308
-        var bundleVersion = GetArgValue(args, "--version") ?? "1.0.0";
+        var bundleVersion = GetArgValue(args, "--version");
         var iconPath = GetArgValue(args, "--icon");
         var signIdentity = GetArgValue(args, "--sign");
         var entitlements = GetArgValue(args, "--entitlements");
@@ -142,8 +142,8 @@ internal static class BundleCommand
                 {
                     if (bundle.TryGetProperty("identifier", out var id))
                         bundleId = id.GetString() ?? bundleId;
-                    if (bundle.TryGetProperty("version", out var ver))
-                        bundleVersion = ver.GetString() ?? bundleVersion;
+                    if (bundleVersion is null && bundle.TryGetProperty("version", out var ver))
+                        bundleVersion = ver.GetString();
                     if (iconPath is null && bundle.TryGetProperty("icon", out var ico))
                         iconPath = ico.GetString();
                     if (signIdentity is null && bundle.TryGetProperty("sign", out var sig))
@@ -155,6 +155,8 @@ internal static class BundleCommand
             catch (JsonException) { /* use defaults */ }
             catch (IOException) { /* use defaults */ }
         }
+
+        bundleVersion ??= "1.0.0";
 
         // Build Contents/Resources/AppIcon.icns from the app's icon, or the bundled Ryn default.
         var icnsName = ResolveMacIcon(projectDir, resourcesDir, iconPath);
@@ -574,7 +576,7 @@ internal static class BundleCommand
         catch (UnauthorizedAccessException) { return null; }
     }
 
-    private static int CreateWindowsBundle(string projectDir, string projectName, string publishDir, ReadOnlySpan<string> args, bool embedContent)
+    internal static int CreateWindowsBundle(string projectDir, string projectName, string publishDir, ReadOnlySpan<string> args, bool embedContent)
     {
         var bundleDir = Path.Combine(projectDir, "bin", "bundle", projectName);
 
@@ -584,7 +586,7 @@ internal static class BundleCommand
         Directory.CreateDirectory(bundleDir);
 
         // Read ryn.json + CLI args for bundle metadata
-        var bundleVersion = GetArgValue(args, "--version") ?? "1.0.0";
+        var bundleVersion = GetArgValue(args, "--version");
         var iconPath = GetArgValue(args, "--icon");
         string? manufacturer = null;
 #pragma warning disable CA1308 // Bundle identifiers are lowercase by convention
@@ -599,8 +601,8 @@ internal static class BundleCommand
                 using var doc = JsonDocument.Parse(File.ReadAllText(rynJsonPath));
                 if (doc.RootElement.TryGetProperty("bundle", out var bundle))
                 {
-                    if (bundle.TryGetProperty("version", out var ver))
-                        bundleVersion = ver.GetString() ?? bundleVersion;
+                    if (bundleVersion is null && bundle.TryGetProperty("version", out var ver))
+                        bundleVersion = ver.GetString();
                     if (iconPath is null && bundle.TryGetProperty("icon", out var ico))
                         iconPath = ico.GetString();
                     if (bundle.TryGetProperty("manufacturer", out var mfr))
@@ -613,6 +615,7 @@ internal static class BundleCommand
             catch (IOException) { /* use defaults */ }
         }
 
+        bundleVersion ??= "1.0.0";
         manufacturer ??= projectName;
 
         // Copy published output
@@ -837,7 +840,7 @@ internal static class BundleCommand
         return new Guid(guidBytes).ToString("D");
     }
 
-    private static int CreateLinuxBundle(string projectDir, string projectName, string publishDir, ReadOnlySpan<string> args, bool embedContent)
+    internal static int CreateLinuxBundle(string projectDir, string projectName, string publishDir, ReadOnlySpan<string> args, bool embedContent)
     {
         var bundleDir = Path.Combine(projectDir, "bin", "bundle", projectName + ".AppDir");
 
@@ -855,7 +858,7 @@ internal static class BundleCommand
         Directory.CreateDirectory(usrLib);
 
         // Read ryn.json + CLI args for bundle metadata
-        var bundleVersion = GetArgValue(args, "--version") ?? "1.0.0";
+        var bundleVersion = GetArgValue(args, "--version");
         var iconPath = GetArgValue(args, "--icon");
         var categories = "Utility;";
         string? comment = null;
@@ -868,8 +871,8 @@ internal static class BundleCommand
                 using var doc = JsonDocument.Parse(File.ReadAllText(rynJsonPath));
                 if (doc.RootElement.TryGetProperty("bundle", out var bundle))
                 {
-                    if (bundle.TryGetProperty("version", out var ver))
-                        bundleVersion = ver.GetString() ?? bundleVersion;
+                    if (bundleVersion is null && bundle.TryGetProperty("version", out var ver))
+                        bundleVersion = ver.GetString();
                     if (iconPath is null && bundle.TryGetProperty("icon", out var ico))
                         iconPath = ico.GetString();
                     if (bundle.TryGetProperty("categories", out var cat))
@@ -881,6 +884,8 @@ internal static class BundleCommand
             catch (JsonException) { /* use defaults */ }
             catch (IOException) { /* use defaults */ }
         }
+
+        bundleVersion ??= "1.0.0";
 
         // Linux freedesktop Categories must end with a trailing ';' per the menu spec.
         if (!string.IsNullOrEmpty(categories) && !categories.EndsWith(';'))
