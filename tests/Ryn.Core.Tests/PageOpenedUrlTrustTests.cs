@@ -52,6 +52,22 @@ public sealed class PageOpenedUrlTrustTests
         RynWindow.StartsIpcOnlyServer(options).Should().BeTrue();
     }
 
+    // Debug `ryn dev` points the main window at the dev server (RynOptions.Url from RYN_DEV_URL). The origin the
+    // main window trusts for that URL must be the one a page-opened window to the dev server is checked against,
+    // so the new window keeps IPC.
+    [Fact]
+    public void PageSuppliedUrl_ToTheDevServerTheMainWindowTrusts_KeepsTrust()
+    {
+        var main = new RynOptions { Url = new Uri("http://localhost:5173/") };
+        var mainTrusted = RynWindow.ImplicitUrlIpcOrigin(main);
+        RynWindow.StartsIpcOnlyServer(main).Should().BeTrue();
+
+        var options = Project("http://localhost:5173/settings", openedByPage: true, origin => origin == mainTrusted);
+
+        RynWindow.ImplicitUrlIpcOrigin(options).Should().Be("http://localhost:5173");
+        RynWindow.StartsIpcOnlyServer(options).Should().BeTrue();
+    }
+
     [Fact]
     public void CSharpUrl_KeepsImplicitTrust()
     {
