@@ -443,6 +443,7 @@ docs/
   capabilities.md      Canonical ryn.json capability schema reference
   plugin-authoring.md  Guide for writing Ryn plugins
   vite-integration.md  Using Vite and TypeScript with Ryn
+  dev-loop.md          ryn dev: in-place reload, dev servers, framework targeting
   custom-title-bars.md Frameless title bars: data-webview-* contract and window controls
   multi-window.md      Opening and managing multiple windows
   webview-panes.md     Embedded browser panes: layout, sessions, lifecycle, downloads
@@ -461,6 +462,7 @@ docs/
 - [Capabilities Reference](https://github.com/Yupmoh/Ryn/blob/main/docs/capabilities.md): the canonical `ryn.json` schema
 - [Plugin Authoring](https://github.com/Yupmoh/Ryn/blob/main/docs/plugin-authoring.md): writing Ryn plugins with commands, options, DI, and events
 - [Vite Integration](https://github.com/Yupmoh/Ryn/blob/main/docs/vite-integration.md): using Vite and TypeScript with Ryn
+- [Dev Loop](https://github.com/Yupmoh/Ryn/blob/main/docs/dev-loop.md): `ryn dev` in-place page reload, auto-started dev servers, and framework targeting
 - [Custom Title Bars](https://github.com/Yupmoh/Ryn/blob/main/docs/custom-title-bars.md): frameless title bars, the `data-webview-*` contract, and window controls
 - [Multi-window](https://github.com/Yupmoh/Ryn/blob/main/docs/multi-window.md): opening and managing multiple windows
 - [WebView Panes](https://github.com/Yupmoh/Ryn/blob/main/docs/webview-panes.md): embedded browser panes — layout, sessions, find/screenshot/downloads, lifecycle

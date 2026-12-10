@@ -28,10 +28,12 @@ the threat model and the reasoning behind the defaults.
 }
 ```
 
-The file has two independent top-level objects:
+The file has independent top-level objects:
 
 - **`capabilities`** — the IPC allow-list, read at runtime by `RynCapabilitiesLoader`.
 - **`bundle`** — packaging metadata, read by `ryn bundle` only. It does not affect runtime security.
+- **`dev`** (optional): the frontend dev server `ryn dev` starts (`command`) and opens (`url`, an
+  `http` loopback URL), read by `ryn dev` only. See the [Dev Loop guide](dev-loop.md).
 
 ## The `capabilities` object
 
