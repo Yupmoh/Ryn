@@ -1,0 +1,167 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://yupmoh.github.io/Ryn/schema/ryn.schema.json",
+  "title": "Ryn app manifest (ryn.json)",
+  "description": "Per-app IPC capability allow-list and packaging metadata for Ryn desktop apps. Full reference: https://yupmoh.github.io/Ryn/docs/capabilities.html",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "JSON Schema URL for editor autocompletion and validation. Documentation-only: Ryn's loader ignores this key."
+    },
+    "capabilities": {
+      "$ref": "#/$defs/capabilities"
+    },
+    "bundle": {
+      "$ref": "#/$defs/bundle"
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "capabilities": {
+      "type": "object",
+      "description": "IPC command allow-list keyed by plugin prefix. `app` is the prefix for your own commands; each plugin owns its own prefix (fs, shell, clipboard, ...). Deny-by-default: a plugin absent from this object is denied once the file exists.",
+      "additionalProperties": {
+        "$ref": "#/$defs/pluginRule"
+      }
+    },
+    "pluginRule": {
+      "oneOf": [
+        {
+          "type": "boolean",
+          "description": "true allows every command of this plugin; false denies all of them."
+        },
+        {
+          "$ref": "#/$defs/pluginObject"
+        }
+      ]
+    },
+    "pluginObject": {
+      "type": "object",
+      "properties": {
+        "allow": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Command names (without the plugin prefix) that are permitted. Supplying only `deny` allows everything else; supplying `allow` switches to a strict allow-list. Case-insensitive."
+        },
+        "deny": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Command names that are blocked. deny always wins over allow."
+        },
+        "scope": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Filesystem path scope for fs.* commands. `$APP_DATA` expands to the app base directory; `*`, `**` and `?` are globs; an empty array denies every path."
+        },
+        "scopedCommands": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/scopedCommand"
+          },
+          "description": "Argv templates for shell.execute; preferred over the legacy `commands` binary list."
+        },
+        "commands": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Legacy binary-name allow-list for shell. Prefer scopedCommands."
+        },
+        "open": {
+          "type": "object",
+          "properties": {
+            "schemes": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "URL schemes shell.open may launch (default: http, https, mailto). Bare paths and file:// are always rejected."
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "scopedCommand": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Command binary, resolved on PATH. Never allow-list an interpreter (bash, sh, cmd.exe, powershell) or a flexible tool (env, xargs, find, cat)."
+        },
+        "args": {
+          "type": "array",
+          "description": "Ordered argument rules. The invocation's argv must match a scope exactly, including length.",
+          "items": {
+            "oneOf": [
+              {
+                "type": "string",
+                "description": "Literal argument, matched exactly."
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "validator": {
+                    "type": "string",
+                    "description": "Full-string regex the argument must match."
+                  }
+                },
+                "required": ["validator"],
+                "additionalProperties": false
+              }
+            ]
+          }
+        }
+      },
+      "required": ["name"],
+      "additionalProperties": false
+    },
+    "bundle": {
+      "type": "object",
+      "description": "Packaging metadata read by `ryn bundle` only; it has no effect at runtime security.",
+      "properties": {
+        "identifier": {
+          "type": "string",
+          "description": "Reverse-DNS app id (e.g. com.example.myapp) used by macOS and Windows bundles."
+        },
+        "version": {
+          "type": "string",
+          "description": "Bundle version; overridden by `ryn bundle --version`."
+        },
+        "icon": {
+          "type": "string",
+          "description": "Path to a PNG/.icns/.ico icon; overridden by --icon."
+        },
+        "sign": {
+          "type": "string",
+          "description": "macOS signing identity; overridden by --sign."
+        },
+        "manufacturer": {
+          "type": "string",
+          "description": "Vendor name written into the Windows MSI metadata."
+        },
+        "categories": {
+          "type": "string",
+          "description": "Desktop-entry categories for the Linux AppImage."
+        },
+        "deepLinkSchemes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Custom URL schemes to register for deep linking."
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

@@ -1,4 +1,5 @@
 {
+  "$schema": "https://yupmoh.github.io/Ryn/schema/ryn.schema.json",
   "capabilities": {
     "devkit": true,
     "fs": {

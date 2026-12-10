@@ -135,6 +135,33 @@ public sealed class CapabilityTests
         act5.Should().Throw<RynCommandDeniedException>();
     }
 
+    // Apps put a "$schema" key next to "capabilities" so editors validate against the JSON
+    // Schema published on the docs site (website/schema/ryn.schema.json). The loader treats
+    // it as documentation-only metadata: it must never change the parsed capability set.
+    [Fact]
+    public void SchemaKey_IsDocumentationOnly()
+    {
+        var json = """
+        {
+          "$schema": "https://yupmoh.github.io/Ryn/schema/ryn.schema.json",
+          "capabilities": {
+            "fs": {
+              "allow": ["readTextFile"],
+              "deny": ["remove"]
+            }
+          }
+        }
+        """;
+
+        var caps = RynCapabilitiesLoader.Parse(json);
+
+        var allowed = () => caps.ThrowIfDenied("fs.readTextFile");
+        allowed.Should().NotThrow();
+
+        var denied = () => caps.ThrowIfDenied("fs.remove");
+        denied.Should().Throw<RynCommandDeniedException>();
+    }
+
     [Fact]
     public void MissingCapabilitiesSection_FailsClosed_InRelease()
     {

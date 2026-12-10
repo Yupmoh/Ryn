@@ -35,6 +35,23 @@ The file has independent top-level objects:
 - **`dev`** (optional): the frontend dev server `ryn dev` starts (`command`) and opens (`url`, an
   `http` loopback URL), read by `ryn dev` only. See the [Dev Loop guide](dev-loop.md).
 
+## JSON schema (editor autocomplete)
+
+The manifest is documented by a JSON Schema published on the documentation site at
+<https://yupmoh.github.io/Ryn/schema/ryn.schema.json>. Apps scaffolded by `ryn new`
+ship with a `"$schema"` key pointing at it, so editors (VS Code among others) offer
+completion and inline validation for `ryn.json` automatically:
+
+```json
+{
+  "$schema": "https://yupmoh.github.io/Ryn/schema/ryn.schema.json",
+  "capabilities": { "app": true }
+}
+```
+
+The key is documentation-only: `RynCapabilitiesLoader` ignores it, and `ryn bundle`
+does not read it.
+
 ## The `capabilities` object
 
 Keys are **plugin prefixes** (the part before the dot in a command name). `app` is the
