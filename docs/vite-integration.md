@@ -6,7 +6,7 @@ project with a Vite-powered frontend, using the same pattern as the
 
 ## Prerequisites
 
-- [.NET 10 SDK](https://dotnet.microsoft.com/download)
+- [.NET SDK](https://dotnet.microsoft.com/download) 10 or newer
 - [Node.js](https://nodejs.org/) (v18+) and npm
 - Ryn CLI installed (`dotnet tool install -g Ryn.Cli` or built from source)
 

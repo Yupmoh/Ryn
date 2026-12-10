@@ -6,7 +6,7 @@ This guide walks you through creating your first Ryn desktop application -- from
 
 **Required:**
 
-- [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) (preview or later)
+- [.NET SDK](https://dotnet.microsoft.com/download) 10 or newer. Ryn targets `net10.0` (LTS); new projects also run on a machine that only has .NET 11.
 
 **Platform-specific:**
 
@@ -20,7 +20,7 @@ Verify your .NET SDK version:
 
 ```bash
 dotnet --version
-# Should output 10.0.x or higher
+# Should output 10.0.x or higher (11.0.x works too)
 ```
 
 ## 1. Install
