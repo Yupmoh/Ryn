@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <RootNamespace>Ryn.Plugins.Autostart</RootNamespace>
-    <Description>Launch-at-login (autostart) plugin for Ryn — LaunchAgent on macOS, XDG autostart on Linux, HKCU Run key on Windows</Description>
+    <Description>Launch-at-login (autostart) plugin for Ryn: LaunchAgent on macOS, XDG autostart on Linux, HKCU Run key on Windows</Description>
     <PackageTags>ryn;autostart;login;launchagent;startup;plugin</PackageTags>
   </PropertyGroup>
 
