@@ -391,9 +391,11 @@ public sealed class SidecarManager : ISidecarManager
             ];
 #pragma warning restore CA2025
 
-            var startTime = new DateTimeOffset(process.StartTime.ToUniversalTime(), TimeSpan.Zero);
-            if (!SidecarProcessStartTime.TryReadStamp(process.Id, out var startStamp))
+            if (!SidecarProcessStartTime.TryReadStamp(process.Id, out var startStamp) ||
+                !SidecarProcessStartTime.TryReadUtc(process.Id, out var startTime))
+            {
                 throw new InvalidOperationException("The sidecar start time could not be read from the operating system.");
+            }
             var context = sidecar.CreateContext(process, instanceToken);
             await definition.Readiness.WaitUntilReadyAsync(context, cancellationToken)
                 .AsTask().WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -859,8 +861,10 @@ public sealed class SidecarManager : ISidecarManager
 
         using var process = Process.GetProcessById(identity.ProcessId);
         var executable = GetProcessExecutablePath(process);
+        // StartTimeUtc has the millisecond precision lock metadata stores; connectors may supply finer values.
         if (process.HasExited ||
-            new DateTimeOffset(process.StartTime.ToUniversalTime(), TimeSpan.Zero) != identity.StartTimeUtc ||
+            !SidecarProcessStartTime.TryReadUtc(identity.ProcessId, out var startTime) ||
+            startTime.ToUnixTimeMilliseconds() != identity.StartTimeUtc.ToUnixTimeMilliseconds() ||
             executable is null || !string.Equals(expected, CanonicalPath(executable), comparison))
         {
             throw new UnauthorizedAccessException("External sidecar process no longer matches discovery metadata.");

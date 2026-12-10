@@ -167,7 +167,7 @@ public sealed class SidecarLifecycleTests : IAsyncLifetime
             var stopRequests = 0;
             var externalIdentity = new SidecarProcessIdentity(
                 external.Id,
-                new DateTimeOffset(external.StartTime.ToUniversalTime(), TimeSpan.Zero),
+                StartTimeUtc(external.Id),
                 external.MainModule?.FileName ?? throw new InvalidOperationException("External executable identity is unavailable."),
                 "external-token",
                 "external-service");
@@ -233,7 +233,7 @@ public sealed class SidecarLifecycleTests : IAsyncLifetime
         {
             await WaitUntilAsync(() => File.Exists(readyFile), TimeSpan.FromSeconds(3));
             var staleIdentity = new SidecarProcessIdentity(external.Id,
-                new DateTimeOffset(external.StartTime.ToUniversalTime(), TimeSpan.Zero).AddMinutes(-1),
+                StartTimeUtc(external.Id).AddMinutes(-1),
                 external.MainModule!.FileName!, "token", "service");
             var manager = CreateManager(Definition("stale-identity", "exit 99",
                 readiness: new SidecarCallbackReadinessProbe(static (_, _) => ValueTask.CompletedTask),
@@ -266,7 +266,7 @@ public sealed class SidecarLifecycleTests : IAsyncLifetime
         {
             await WaitUntilAsync(() => File.Exists(readyFile), TimeSpan.FromSeconds(3));
             var identity = new SidecarProcessIdentity(external.Id,
-                new DateTimeOffset(external.StartTime.ToUniversalTime(), TimeSpan.Zero),
+                StartTimeUtc(external.Id),
                 external.MainModule!.FileName!, "token", "service");
             var manager = CreateManager(Definition("exiting-external", "exit 99",
                 readiness: new SidecarCallbackReadinessProbe(async (_, token) =>
@@ -334,6 +334,112 @@ public sealed class SidecarLifecycleTests : IAsyncLifetime
             process.Kill(entireProcessTree: true);
             process.WaitForExit(5000).Should().BeTrue();
         }
+    }
+
+    [UnixFact]
+    public async Task KeepRunningIdentityRecordedByAnotherHostProcessCanBeReattached()
+    {
+        // A previous application instance launched the sidecar, recorded its identity and exited. That identity,
+        // StartTimeUtc included, must validate in this process.
+        var recorded = await RecordKeepRunningSidecarInAnotherProcessAsync();
+        try
+        {
+            IsRunning(recorded.ProcessId).Should().BeTrue();
+            var manager = CreateManager(Definition(
+                "recorded",
+                "exit 99",
+                readiness: new SidecarCallbackReadinessProbe(static (_, _) => ValueTask.CompletedTask),
+                identity: TokenIdentity(),
+                externalConnector: new SidecarCallbackExternalConnector((_, _) =>
+                    ValueTask.FromResult<SidecarProcessIdentity?>(recorded)),
+                keepRunning: true,
+                executablePath: ExternalExecutablePath));
+
+            var attached = await manager.StartAsync(new SidecarId("recorded"));
+
+            attached.State.Should().Be(SidecarState.ReadyExternal);
+            attached.IsOwned.Should().BeFalse();
+            attached.Identity.Should().Be(recorded);
+        }
+        finally
+        {
+            if (IsRunning(recorded.ProcessId))
+            {
+                using var process = Process.GetProcessById(recorded.ProcessId);
+                process.Kill(entireProcessTree: true);
+                await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
+            }
+        }
+    }
+
+    internal const string RecordKeepRunningSidecarCommand = "record-keep-running-sidecar";
+
+    /// <summary>
+    /// Runs in a separate host process (see <see cref="Program"/>): launches a keep-running sidecar, prints the
+    /// identity that host recorded, and exits with the sidecar still running.
+    /// </summary>
+    internal static async Task<int> RecordKeepRunningSidecarAsync(string lockRoot)
+    {
+        var options = new SidecarOptions();
+        var definition = Definition(
+            "recorded",
+            "while :; do sleep 1; done",
+            readiness: new SidecarCallbackReadinessProbe(static (_, _) => ValueTask.CompletedTask),
+            identity: TokenIdentity(),
+            externalConnector: new SidecarCallbackExternalConnector(static (_, _) =>
+                ValueTask.FromResult<SidecarProcessIdentity?>(null)),
+            keepRunning: true,
+            executablePath: ExternalExecutablePath);
+        options.Definitions.Add(definition.Id, definition);
+        var manager = new SidecarManager(
+            options,
+            new RynOptions { ApplicationId = $"com.ryn.tests.sidecar.{Guid.NewGuid():N}" },
+            new TestPaths(lockRoot));
+        SidecarProcessIdentity identity;
+        try
+        {
+            identity = (await manager.StartAsync(definition.Id)).Identity!;
+        }
+        finally
+        {
+            await manager.DisposeAsync();
+        }
+
+        await Console.Out.WriteLineAsync(string.Join(' ',
+            identity.ProcessId.ToString(CultureInfo.InvariantCulture),
+            identity.StartTimeUtc.UtcTicks.ToString(CultureInfo.InvariantCulture),
+            Convert.ToBase64String(Encoding.UTF8.GetBytes(identity.ExecutablePath)),
+            identity.InstanceToken,
+            identity.ServiceIdentity));
+        return 0;
+    }
+
+    private async Task<SidecarProcessIdentity> RecordKeepRunningSidecarInAnotherProcessAsync()
+    {
+        var startInfo = new ProcessStartInfo
+        {
+            FileName = Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") is { Length: > 0 } host ? host : "dotnet",
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+        startInfo.ArgumentList.Add("exec");
+        startInfo.ArgumentList.Add(typeof(SidecarLifecycleTests).Assembly.Location);
+        startInfo.ArgumentList.Add(RecordKeepRunningSidecarCommand);
+        startInfo.ArgumentList.Add(_tempDirectory);
+        using var recorder = Process.Start(startInfo) ?? throw new InvalidOperationException("Failed to start the recorder.");
+        var output = recorder.StandardOutput.ReadToEndAsync();
+        var error = recorder.StandardError.ReadToEndAsync();
+        await recorder.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(30));
+        recorder.ExitCode.Should().Be(0, await error);
+
+        var fields = (await output).Trim().Split(' ');
+        return new SidecarProcessIdentity(
+            int.Parse(fields[0], CultureInfo.InvariantCulture),
+            new DateTimeOffset(long.Parse(fields[1], CultureInfo.InvariantCulture), TimeSpan.Zero),
+            Encoding.UTF8.GetString(Convert.FromBase64String(fields[2])),
+            fields[3],
+            fields[4]);
     }
 
     [UnixFact]
@@ -1003,6 +1109,11 @@ public sealed class SidecarLifecycleTests : IAsyncLifetime
             return false;
         }
     }
+
+    private static DateTimeOffset StartTimeUtc(int processId) =>
+        SidecarProcessIdentity.TryGetStartTimeUtc(processId, out var startTimeUtc)
+            ? startTimeUtc
+            : throw new InvalidOperationException($"The start time of process {processId} is unavailable.");
 
 
     private static string ExternalExecutablePath => OperatingSystem.IsMacOS() ? "/bin/bash" : ShellPath;

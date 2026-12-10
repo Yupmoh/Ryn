@@ -85,12 +85,29 @@ public sealed class SidecarRestartPolicy
 }
 
 /// <summary>Process identity captured independently of an operating-system PID.</summary>
+/// <param name="ProcessId">Operating-system process ID.</param>
+/// <param name="StartTimeUtc">
+/// When the process started, as <see cref="TryGetStartTimeUtc"/> reads it: derived only from what the kernel records,
+/// so every process on the machine computes the same value, and compared at millisecond precision. It is not
+/// <see cref="System.Diagnostics.Process.StartTime"/>, which on Linux adds a boot time each process estimates itself.
+/// </param>
+/// <param name="ExecutablePath">Path of the running executable.</param>
+/// <param name="InstanceToken">Per-launch secret passed to the sidecar.</param>
+/// <param name="ServiceIdentity">Identity the sidecar's service proved during verification.</param>
 public sealed record SidecarProcessIdentity(
     int ProcessId,
     DateTimeOffset StartTimeUtc,
     string ExecutablePath,
     string InstanceToken,
-    string ServiceIdentity);
+    string ServiceIdentity)
+{
+    /// <summary>
+    /// Reads a live process's start time in the form <see cref="StartTimeUtc"/> uses. External connectors that
+    /// describe a process they did not get from <see cref="SidecarStatus.Identity"/> must use this value.
+    /// </summary>
+    public static bool TryGetStartTimeUtc(int processId, out DateTimeOffset startTimeUtc) =>
+        SidecarProcessStartTime.TryReadUtc(processId, out startTimeUtc);
+}
 
 public enum SidecarState
 {

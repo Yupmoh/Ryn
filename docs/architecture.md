@@ -430,6 +430,17 @@ blocking: ending the manager's wait does not abort arbitrary callback code.
 An external process that exits while readiness is being checked is rejected,
 not published as a ready service.
 
+`SidecarProcessIdentity.StartTimeUtc` is derived only from what the kernel
+records, so every process on the machine computes the same value: on Linux,
+`btime` from `/proc/stat` plus the process's start ticks; on macOS and Windows,
+the recorded creation time. It is compared at millisecond precision. A keep-running
+identity saved from `SidecarStatus.Identity` by one application instance
+therefore validates in the next one. A connector that describes a process the
+manager did not launch must read the value with
+`SidecarProcessIdentity.TryGetStartTimeUtc`; `Process.StartTime` differs on
+Linux. Before the manager signals an owned process by PID, it re-reads the
+kernel start record, so a reused PID is never signalled.
+
 HTTP readiness is restricted to loopback, rejects redirects, bypasses proxies,
 limits identity responses, and applies a deadline through body consumption.
 Diagnostics have bounded lines/history and configured secret redaction. On
