@@ -26,6 +26,13 @@ internal static class DevCommand
     // last change in a burst — never dropping the change that arrives mid-window (see CLI-12).
     private static readonly TimeSpan DebounceQuiet = TimeSpan.FromMilliseconds(300);
 
+    // How long the app gets to close on its own before its process tree is force-killed. Closing runs the
+    // app's exit handlers (the store plugin flushes debounced writes in one); a kill skips every one.
+    private static readonly TimeSpan GracefulStopTimeout = TimeSpan.FromSeconds(3);
+
+    // SIGINT has the same number on Linux and macOS.
+    private const int SigInt = 2;
+
     private static Process? _appProcess;
     private static Process? _devServerProcess;
     private static readonly object _lock = new();
@@ -621,14 +628,125 @@ internal static class DevCommand
         lock (_lock)
         {
             if (_appProcess is { HasExited: false })
-            {
-                try { _appProcess.Kill(entireProcessTree: true); }
-                catch (InvalidOperationException) { /* already exited */ }
-            }
+                StopProcessTree(_appProcess);
 
             _appProcess = null;
         }
     }
+
+    /// <summary>
+    /// Stops <paramref name="process"/> the way closing it does, so its exit handlers run, then force-kills
+    /// whatever is left of its process tree. On Unix it gets SIGINT (a Ryn app stops its loop as on Ctrl+C),
+    /// on Windows WM_CLOSE to its main window; it is killed outright if it has not exited within
+    /// <see cref="GracefulStopTimeout"/>. A plain tree kill (SIGKILL / TerminateProcess) would skip the
+    /// handlers and lose, for example, the store plugin's last debounced writes.
+    /// </summary>
+    internal static void StopProcessTree(Process process)
+    {
+        // Snapshot the tree first: once the process has exited, the children it leaves running are
+        // re-parented and can no longer be found through it, yet must not outlive ryn dev (CLI-19).
+        var descendants = SnapshotDescendants(process.Id);
+
+        var closing = OperatingSystem.IsWindows()
+            ? process.CloseMainWindow()
+            : SendSignal(process.Id, SigInt) == 0;
+        if (!closing || !process.WaitForExit(GracefulStopTimeout))
+            KillTree(process);
+
+        foreach (var (pid, startTime) in descendants)
+        {
+            try
+            {
+                using var descendant = Process.GetProcessById(pid);
+                if (descendant.StartTime == startTime) // the same process, not a recycled pid
+                    KillTree(descendant);
+            }
+            catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception)
+            {
+                // Already gone.
+            }
+        }
+    }
+
+    private static void KillTree(Process process)
+    {
+        try { process.Kill(entireProcessTree: true); }
+        catch (InvalidOperationException) { /* already exited */ }
+    }
+
+    /// <summary>
+    /// The live descendants of <paramref name="rootPid"/> with their start times, read from <c>ps</c> on
+    /// Unix. Empty on Windows (no parent-pid API; Ryn sidecars there die with the app's job object) and
+    /// when <c>ps</c> is unavailable, in which case only the process itself is stopped.
+    /// </summary>
+    private static List<(int Pid, DateTime StartTime)> SnapshotDescendants(int rootPid)
+    {
+        var descendants = new List<(int Pid, DateTime StartTime)>();
+        if (OperatingSystem.IsWindows())
+            return descendants;
+
+        string table;
+        try
+        {
+            using var ps = Process.Start(new ProcessStartInfo("ps")
+            {
+                ArgumentList = { "-A", "-o", "pid=", "-o", "ppid=" },
+                RedirectStandardOutput = true,
+                UseShellExecute = false,
+            });
+            if (ps is null)
+                return descendants;
+            table = ps.StandardOutput.ReadToEnd();
+            ps.WaitForExit();
+        }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
+        {
+            return descendants;
+        }
+
+        var children = new Dictionary<int, List<int>>();
+        foreach (var line in table.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var fields = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            if (fields.Length == 2 &&
+                int.TryParse(fields[0], System.Globalization.CultureInfo.InvariantCulture, out var pid) &&
+                int.TryParse(fields[1], System.Globalization.CultureInfo.InvariantCulture, out var parent))
+            {
+                if (!children.TryGetValue(parent, out var list))
+                    children[parent] = list = [];
+                list.Add(pid);
+            }
+        }
+
+        var pending = new Queue<int>([rootPid]);
+        while (pending.Count > 0)
+        {
+            if (!children.TryGetValue(pending.Dequeue(), out var direct))
+                continue;
+
+            foreach (var pid in direct)
+            {
+                pending.Enqueue(pid);
+                try
+                {
+                    using var descendant = Process.GetProcessById(pid);
+                    descendants.Add((pid, descendant.StartTime));
+                }
+                catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception)
+                {
+                    // Exited since the snapshot.
+                }
+            }
+        }
+
+        return descendants;
+    }
+
+    // System32 is the tightest safe search path (a no-op on Unix, where libc loads by name); it satisfies
+    // CA5392 the same way the FileSystem plugin's libc imports do.
+    [DllImport("libc", SetLastError = true, EntryPoint = "kill")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    private static extern int SendSignal(int pid, int signal);
 
     private static void KillDevServer()
     {

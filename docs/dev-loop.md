@@ -94,3 +94,8 @@ is built and run for the first framework it lists.
 `Ctrl+C` (or closing the terminal) tears down the app and the dev server on every exit path,
 including `SIGTERM`/`SIGHUP`, and also while the first build or the dev server's startup is
 still in progress.
+
+Whenever `ryn dev` stops the app (on exit and before a C# restart), it first asks it to close
+the way a user would (`SIGINT` on macOS and Linux, a window close on Windows), so the app's exit
+handlers run: the store plugin, for example, flushes its last debounced writes. An app that has
+not exited after 3 seconds is killed, and so is anything it started and left running.
