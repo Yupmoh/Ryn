@@ -76,11 +76,10 @@ internal static class BuildCommand
 
         if (process?.ExitCode == 0)
         {
-            var rid = System.Runtime.InteropServices.RuntimeInformation.RuntimeIdentifier;
-            var ridPath = Path.Combine(projectDir, "bin", "Release", "net10.0", rid, "publish");
-            var outputDir = Directory.Exists(ridPath)
-                ? ridPath
-                : Path.Combine(projectDir, "bin", "Release", "net10.0", "publish");
+            // Resolve the real publish output through MSBuild so a net11.0 (or RID-published) app is
+            // not misreported as bin/Release/net10.0 (CMP-07); falls back to the legacy guess when
+            // the query is unavailable.
+            var outputDir = MsBuildQuery.ResolvePublishDir(dotnet, projectDir, arguments);
             Console.WriteLine();
             Console.WriteLine($"  Build succeeded: {outputDir}");
         }

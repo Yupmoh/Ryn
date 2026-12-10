@@ -77,7 +77,7 @@ internal static class BundleCommand
             return 1;
         }
 
-        var publishDir = ResolvePublishDir(dotnet, projectDir, publishArgs);
+        var publishDir = MsBuildQuery.ResolvePublishDir(dotnet, projectDir, publishArgs);
 
         // Only now remove the staged zip. ResolvePublishDir re-runs publish with the same args
         // (--getProperty:PublishDir), which re-evaluates the project; if the zip were already gone that
@@ -1124,62 +1124,5 @@ internal static class BundleCommand
 
         return sb.ToString();
     }
-
-    /// <summary>
-    /// Resolves the directory the just-completed publish wrote to, deterministically, by asking MSBuild for the
-    /// evaluated <c>PublishDir</c> with the exact same arguments used for the build (so RID, configuration and
-    /// TFM all match what was produced). Returns null only if MSBuild reports nothing and no directory can be
-    /// found, so a stale RID-named directory is never silently bundled.
-    /// </summary>
-    private static string? ResolvePublishDir(string dotnet, string projectDir, string publishArgs)
-    {
-        var queried = QueryPublishDir(dotnet, projectDir, publishArgs);
-        if (queried is not null)
-        {
-            var resolved = Path.IsPathRooted(queried) ? queried : Path.Combine(projectDir, queried);
-            if (Directory.Exists(resolved))
-                return resolved;
-        }
-
-        // MSBuild query failed (older SDK, evaluation error) — fall back to the legacy guess so behavior never
-        // regresses for the common case, but only return a path that actually exists.
-        var releaseDir = Path.Combine(projectDir, "bin", "Release", "net10.0");
-        var ridPath = Path.Combine(releaseDir, RuntimeInformation.RuntimeIdentifier, "publish");
-        if (Directory.Exists(ridPath))
-            return ridPath;
-        var nonRid = Path.Combine(releaseDir, "publish");
-        return Directory.Exists(nonRid) ? nonRid : null;
-    }
-
-    /// <summary>
-    /// Runs `dotnet publish ... --getProperty:PublishDir` (a fast evaluation, no rebuild) and returns the
-    /// evaluated relative/absolute PublishDir as MSBuild reports it, or null if the query failed.
-    /// </summary>
-    private static string? QueryPublishDir(string dotnet, string projectDir, string publishArgs)
-    {
-        try
-        {
-            var psi = new ProcessStartInfo
-            {
-                FileName = dotnet,
-                Arguments = publishArgs + " --getProperty:PublishDir",
-                WorkingDirectory = projectDir,
-                UseShellExecute = false,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-            };
-            var process = Process.Start(psi);
-            if (process is null) return null;
-            var stdout = process.StandardOutput.ReadToEnd();
-            process.StandardError.ReadToEnd();
-            process.WaitForExit();
-            if (process.ExitCode != 0) return null;
-
-            // --getProperty prints the property value; take the last non-empty line to skip any preamble.
-            var lines = stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-            return lines.Length == 0 ? null : lines[^1];
-        }
-        catch (System.ComponentModel.Win32Exception) { return null; }
-        catch (InvalidOperationException) { return null; }
-    }
 }
+
