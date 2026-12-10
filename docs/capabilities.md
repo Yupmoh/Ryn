@@ -174,9 +174,10 @@ over the legacy binary-only `commands` list.
 }
 ```
 
-- `name` is the command binary (resolved on `PATH`). A name containing a path separator is
-  a path: absolute ones are used as-is and relative ones are resolved against the app
-  directory, never the working directory.
+- `name` is the command binary, resolved once at startup on the absolute `PATH` entries
+  (relative entries such as `.` are skipped). A name containing a path separator is a path:
+  absolute ones are used as-is and relative ones are resolved against the app directory,
+  never the working directory.
 - `args` is an ordered list of argument rules. Each entry is either a **string literal**
   (matched exactly) or an object `{ "validator": "<regex>" }` matched as a full-string regex.
 - The invocation's argv must match a scope **exactly**, including length. `"args": []` allows

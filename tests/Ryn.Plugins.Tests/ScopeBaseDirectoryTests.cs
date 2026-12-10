@@ -147,4 +147,28 @@ public sealed class ScopeBaseDirectoryTests : IDisposable
         var fromLaunchDirectory = () => policy.ValidateAndResolveCommand(Path.Combine(_cwd, "bin", "tool"));
         fromLaunchDirectory.Should().Throw<UnauthorizedAccessException>();
     }
+
+    [Fact]
+    public void BareCommand_IsNotResolvedThroughRelativePathEntry()
+    {
+        var name = $"ryn-planted-{Guid.NewGuid():N}";
+        var planted = Path.Combine(_cwd, "relbin", name + (OperatingSystem.IsWindows() ? ".exe" : ""));
+        Directory.CreateDirectory(Path.GetDirectoryName(planted)!);
+        File.WriteAllBytes(planted, [0]);
+
+        var originalPath = Environment.GetEnvironmentVariable("PATH");
+        Environment.SetEnvironmentVariable("PATH", "relbin" + Path.PathSeparator + originalPath);
+        try
+        {
+            var policy = new ShellExecutionPolicy(new ShellOptions { AllowedCommands = [name] });
+
+            var act = () => policy.ValidateAndResolveCommand(name);
+
+            act.Should().Throw<UnauthorizedAccessException>();
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("PATH", originalPath);
+        }
+    }
 }

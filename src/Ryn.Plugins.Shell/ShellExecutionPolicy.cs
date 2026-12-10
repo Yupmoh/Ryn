@@ -162,6 +162,11 @@ public sealed class ShellExecutionPolicy
     {
         foreach (var dir in dirs)
         {
+            // A relative PATH entry (".", "bin") would be looked up in the launch directory, so an allowlisted
+            // name could resolve to a binary planted wherever the user started the app.
+            if (!Path.IsPathFullyQualified(dir))
+                continue;
+
             var candidate = Path.Combine(dir, command);
             if (File.Exists(candidate))
                 return Path.GetFullPath(candidate);
