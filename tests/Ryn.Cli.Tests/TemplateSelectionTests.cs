@@ -5,67 +5,65 @@ using Xunit;
 namespace Ryn.Cli.Tests;
 
 /// <summary>
-/// Unit tests for <c>ryn new</c>'s template selection helpers (internal, exercised via
-/// InternalsVisibleTo). The end-to-end flag behavior is covered out-of-process in
-/// <see cref="NewCommandTests"/>; these pin the pure parsing/mapping rules the picker and the
-/// <c>--template</c> flag share. Expected templates are passed as enum names (strings) because
-/// <c>FrontendTemplate</c> is internal and cannot appear in public test signatures.
+/// The interactive <c>ryn new</c> template picker, driven through in-memory reader/writer pairs (it only runs
+/// against a real terminal, so the out-of-process tests in <see cref="NewCommandTests"/> never reach it).
+/// Expected templates are passed as enum names because <c>FrontendTemplate</c> is internal and cannot
+/// appear in a public test signature.
 /// </summary>
 public sealed class TemplateSelectionTests
 {
     [Theory]
-    [InlineData("plain", nameof(Ryn.Cli.Commands.FrontendTemplate.Plain))]
-    [InlineData("vite", nameof(Ryn.Cli.Commands.FrontendTemplate.Vite))]
-    [InlineData("react", nameof(Ryn.Cli.Commands.FrontendTemplate.React))]
-    [InlineData("vue", nameof(Ryn.Cli.Commands.FrontendTemplate.Vue))]
-    [InlineData("svelte", nameof(Ryn.Cli.Commands.FrontendTemplate.Svelte))]
-    [InlineData("React", nameof(Ryn.Cli.Commands.FrontendTemplate.React))]
-    [InlineData("SVELTE", nameof(Ryn.Cli.Commands.FrontendTemplate.Svelte))]
-    public void TryParseTemplateName_AcceptsKnownNamesCaseInsensitively(string value, string expected)
+    [InlineData("1\n", nameof(FrontendTemplate.Plain))]
+    [InlineData("2\n", nameof(FrontendTemplate.Vite))]
+    [InlineData("3\n", nameof(FrontendTemplate.React))]
+    [InlineData("4\n", nameof(FrontendTemplate.Vue))]
+    [InlineData("5\n", nameof(FrontendTemplate.Svelte))]
+    [InlineData("  Svelte  \n", nameof(FrontendTemplate.Svelte))]
+    [InlineData("REACT\n", nameof(FrontendTemplate.React))]
+    public void Picker_AcceptsMenuNumbersAndNames(string input, string expected)
     {
-        NewCommand.TryParseTemplateName(value, out var template).Should().BeTrue();
-        template.ToString().Should().Be(expected);
+        Prompt(input, out _).ToString().Should().Be(expected);
     }
 
     [Theory]
-    [InlineData("angular")]
+    [InlineData("\n")]
+    [InlineData("   \n")]
     [InlineData("")]
-    [InlineData("react ")] // no trimming: Execute never hands a padded value to the parser
-    [InlineData("--vite")]
-    public void TryParseTemplateName_RejectsUnknownNames(string value)
+    public void Picker_EnterOrEndOfInput_SelectsPlain(string input)
     {
-        NewCommand.TryParseTemplateName(value, out _).Should().BeFalse();
-    }
-
-    [Theory]
-    [InlineData("1", nameof(Ryn.Cli.Commands.FrontendTemplate.Plain))]
-    [InlineData("2", nameof(Ryn.Cli.Commands.FrontendTemplate.Vite))]
-    [InlineData("3", nameof(Ryn.Cli.Commands.FrontendTemplate.React))]
-    [InlineData("4", nameof(Ryn.Cli.Commands.FrontendTemplate.Vue))]
-    [InlineData("5", nameof(Ryn.Cli.Commands.FrontendTemplate.Svelte))]
-    [InlineData("react", nameof(Ryn.Cli.Commands.FrontendTemplate.React))]
-    [InlineData("Vue", nameof(Ryn.Cli.Commands.FrontendTemplate.Vue))]
-    public void TryResolveTemplateChoice_MapsMenuNumbersAndNames(string input, string expected)
-    {
-        NewCommand.TryResolveTemplateChoice(input, out var template).Should().BeTrue();
-        template.ToString().Should().Be(expected);
+        // "" is end of input (a closed stdin): the picker must return the default instead of looping.
+        Prompt(input, out _).Should().Be(FrontendTemplate.Plain);
     }
 
     [Fact]
-    public void TryResolveTemplateChoice_RejectsOutOfRangeNumbersAndUnknownNames()
+    public void Picker_RepromptsOnInvalidInput_UntilAValidChoice()
     {
-        NewCommand.TryResolveTemplateChoice("0", out _).Should().BeFalse();
-        NewCommand.TryResolveTemplateChoice("6", out _).Should().BeFalse();
-        NewCommand.TryResolveTemplateChoice("angular", out _).Should().BeFalse();
+        var template = Prompt("angular\n6\nvue\n", out var output);
+
+        template.Should().Be(FrontendTemplate.Vue);
+        CountOf(output, "Enter 1-5 or a template name").Should().Be(2, "each invalid entry re-prompts once");
     }
 
     [Fact]
-    public void DescribeTemplate_NamesEveryTemplate()
+    public void Picker_InvalidInputThenEndOfInput_SelectsPlain()
     {
-        NewCommand.DescribeTemplate(Ryn.Cli.Commands.FrontendTemplate.Plain).Should().Contain("HTML");
-        NewCommand.DescribeTemplate(Ryn.Cli.Commands.FrontendTemplate.Vite).Should().Be("Vite");
-        NewCommand.DescribeTemplate(Ryn.Cli.Commands.FrontendTemplate.React).Should().Be("React");
-        NewCommand.DescribeTemplate(Ryn.Cli.Commands.FrontendTemplate.Vue).Should().Be("Vue");
-        NewCommand.DescribeTemplate(Ryn.Cli.Commands.FrontendTemplate.Svelte).Should().Be("Svelte");
+        Prompt("angular\n", out _).Should().Be(FrontendTemplate.Plain);
+    }
+
+    private static FrontendTemplate Prompt(string input, out string output)
+    {
+        using var reader = new StringReader(input);
+        using var writer = new StringWriter();
+        var template = NewCommand.PromptForTemplate(reader, writer);
+        output = writer.ToString();
+        return template;
+    }
+
+    private static int CountOf(string text, string value)
+    {
+        var count = 0;
+        for (var i = text.IndexOf(value, StringComparison.Ordinal); i >= 0; i = text.IndexOf(value, i + value.Length, StringComparison.Ordinal))
+            count++;
+        return count;
     }
 }

@@ -43,7 +43,7 @@ internal static partial class NewCommand
     /// Returns false for anything unrecognized, so an unknown name is an error rather than a
     /// silently-different scaffold.
     /// </summary>
-    internal static bool TryParseTemplateName(string value, out FrontendTemplate template)
+    private static bool TryParseTemplateName(string value, out FrontendTemplate template)
     {
         // ToUpperInvariant (not ToLower) keeps CA1308 quiet; matching is ordinal and case-insensitive.
         switch (value.ToUpperInvariant())
@@ -58,59 +58,48 @@ internal static partial class NewCommand
     }
 
     /// <summary>
-    /// Resolves one interactive picker entry (a menu number 1-5 or a template name). Returns false
-    /// for input that should re-prompt. Empty input never reaches here; the caller treats it as the
-    /// plain default.
+    /// Interactive template picker, used only when stdin and stdout are both a terminal and no
+    /// --template/--vite flag was given. Accepts a menu number or a template name and re-prompts on
+    /// anything else. An empty line or end of input selects the plain default, so the picker never
+    /// waits past the end of its input.
     /// </summary>
-    internal static bool TryResolveTemplateChoice(string input, out FrontendTemplate template)
+    internal static FrontendTemplate PromptForTemplate(TextReader input, TextWriter output)
     {
-        // Menu numbers map onto the picker order; anything else parses like a --template value.
-        var byNumber = input.Length == 1 && char.IsAsciiDigit(input[0])
-            ? input[0] switch
-            {
-                '1' => "plain",
-                '2' => "vite",
-                '3' => "react",
-                '4' => "vue",
-                '5' => "svelte",
-                _ => null,
-            }
-            : null;
-
-        return TryParseTemplateName(byNumber ?? input, out template);
-    }
-
-    /// <summary>
-    /// Interactive template picker. Only called when stdin is an interactive terminal and no
-    /// --template/--vite flag was given. Pressing enter accepts the plain default, so the
-    /// historical non-interactive behavior stays one keystroke away.
-    /// </summary>
-    private static FrontendTemplate PromptForTemplate()
-    {
-        Console.WriteLine();
-        Console.WriteLine("Choose a frontend template (press enter for plain):");
-        Console.WriteLine("  1. plain   HTML + vanilla JS");
-        Console.WriteLine("  2. vite    Vite + TypeScript");
-        Console.WriteLine("  3. react   Vite + React + TypeScript");
-        Console.WriteLine("  4. vue     Vite + Vue + TypeScript");
-        Console.WriteLine("  5. svelte  Vite + Svelte + TypeScript");
-        Console.Write("> ");
+        output.WriteLine();
+        output.WriteLine("Choose a frontend template (press enter for plain):");
+        output.WriteLine("  1. plain   HTML + vanilla JS");
+        output.WriteLine("  2. vite    Vite + TypeScript");
+        output.WriteLine("  3. react   Vite + React + TypeScript");
+        output.WriteLine("  4. vue     Vite + Vue + TypeScript");
+        output.WriteLine("  5. svelte  Vite + Svelte + TypeScript");
+        output.Write("> ");
 
         while (true)
         {
-            var line = Console.ReadLine();
-            if (line is null || string.IsNullOrWhiteSpace(line))
+            var line = input.ReadLine()?.Trim();
+            if (string.IsNullOrEmpty(line))
                 return FrontendTemplate.Plain;
 
-            if (TryResolveTemplateChoice(line.Trim(), out var template))
+            // Menu numbers follow the list above; anything else parses like a --template value.
+            var choice = line switch
+            {
+                "1" => "plain",
+                "2" => "vite",
+                "3" => "react",
+                "4" => "vue",
+                "5" => "svelte",
+                _ => line,
+            };
+
+            if (TryParseTemplateName(choice, out var template))
                 return template;
 
-            Console.Write("Enter 1-5 or a template name (plain, vite, react, vue, svelte): ");
+            output.Write("Enter 1-5 or a template name (plain, vite, react, vue, svelte): ");
         }
     }
 
     /// <summary>Short human name for the "Created &lt;X&gt; frontend" progress line.</summary>
-    internal static string DescribeTemplate(FrontendTemplate template) => template switch
+    private static string DescribeTemplate(FrontendTemplate template) => template switch
     {
         FrontendTemplate.Vite => "Vite",
         FrontendTemplate.React => "React",

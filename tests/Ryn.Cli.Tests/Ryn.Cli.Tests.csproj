@@ -13,8 +13,8 @@
     <PackageReference Include="FluentAssertions" />
   </ItemGroup>
 
-  <!-- Template-selection unit tests exercise Ryn.Cli's internal parsing helpers directly
-       (InternalsVisibleTo); the behavioral CLI tests still shell out to `dotnet run`. -->
+  <!-- TemplateSelectionTests drive Ryn.Cli's internal template picker directly (InternalsVisibleTo);
+       the behavioral CLI tests still shell out to `dotnet run`. -->
   <ItemGroup>
     <ProjectReference Include="..\..\src\Ryn.Cli\Ryn.Cli.csproj" />
   </ItemGroup>

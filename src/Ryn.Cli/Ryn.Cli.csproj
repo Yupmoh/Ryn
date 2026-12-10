@@ -15,7 +15,7 @@
     <RollForward>Major</RollForward>
     <NoWarn>CA1303</NoWarn>
   </PropertyGroup>
-  <!-- Lets Ryn.Cli.Tests unit-test the template parsing/picker helpers directly; behavioral
+  <!-- Lets Ryn.Cli.Tests drive the terminal-only `ryn new` template picker directly; behavioral
        CLI coverage still runs the CLI out-of-process (see NewCommandTests). -->
   <ItemGroup>
     <InternalsVisibleTo Include="Ryn.Cli.Tests" />

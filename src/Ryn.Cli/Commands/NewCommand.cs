@@ -44,13 +44,6 @@ internal static partial class NewCommand
             }
         }
 
-        // The interactive picker runs only when stdin is an interactive terminal and no template flag
-        // was given. Non-interactive callers (scripts, CI, tests) keep the historical default: the
-        // plain HTML scaffold — exactly what `ryn new <name>` produced before templates existed.
-        if (template is null && !Console.IsInputRedirected)
-            template = PromptForTemplate();
-
-        var selected = template ?? FrontendTemplate.Plain;
         if (ValidateProjectName(name) is { } nameError)
         {
             Console.Error.WriteLine(nameError);
@@ -63,6 +56,14 @@ internal static partial class NewCommand
             Console.Error.WriteLine($"Directory already exists: {targetDir}");
             return 1;
         }
+
+        // The picker runs only in an interactive terminal (stdin AND stdout), after the name checks so a
+        // bad name fails before any question is asked. Everything else (scripts, CI, pipes, redirected
+        // output) keeps the historical default without prompting: the plain HTML scaffold.
+        if (template is null && !Console.IsInputRedirected && !Console.IsOutputRedirected)
+            template = PromptForTemplate(Console.In, Console.Out);
+
+        var selected = template ?? FrontendTemplate.Plain;
 
         Console.WriteLine($"Creating Ryn project '{name}'...");
 

@@ -216,7 +216,7 @@ internal static class Program
                 Options:
                   --template <t>  Frontend scaffold: plain (default, HTML), vite (TypeScript),
                                   react, vue, or svelte. Without this flag an interactive
-                                  picker runs when stdin is a terminal.
+                                  picker runs when used in a terminal.
                   --vite          Alias for --template vite
                   -h, --help      Show this help
                 """);
