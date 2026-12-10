@@ -1,6 +1,7 @@
 ![Ryn: Rich Yet Native](https://raw.githubusercontent.com/Yupmoh/Ryn/main/assets/logo.png)
 
 [![Build & Test](https://github.com/Yupmoh/Ryn/actions/workflows/build.yml/badge.svg)](https://github.com/Yupmoh/Ryn/actions/workflows/build.yml)
+[![Docs](https://github.com/Yupmoh/Ryn/actions/workflows/docs.yml/badge.svg)](https://yupmoh.github.io/Ryn/)
 [![NativeAOT](https://github.com/Yupmoh/Ryn/actions/workflows/aot.yml/badge.svg)](https://github.com/Yupmoh/Ryn/actions/workflows/aot.yml)
 [![NuGet](https://img.shields.io/nuget/vpre/Ryn.svg)](https://www.nuget.org/packages/Ryn)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://github.com/Yupmoh/Ryn/blob/main/LICENSE)

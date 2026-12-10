@@ -1,0 +1,42 @@
+# hrefs outside website/ (docs/, README, SECURITY) are relative to this file's
+# directory; docfx maps them through the content file table to their output URLs.
+- name: Home
+  href: index.md
+- name: Getting Started
+  href: ../docs/getting-started.md
+- name: Guides
+  items:
+    - name: Capabilities (ryn.json)
+      href: ../docs/capabilities.md
+    - name: Multi-window
+      href: ../docs/multi-window.md
+    - name: WebView panes
+      href: ../docs/webview-panes.md
+    - name: Custom title bars
+      href: ../docs/custom-title-bars.md
+    - name: Window backdrop
+      href: ../docs/window-backdrop.md
+    - name: Notifications
+      href: ../docs/notifications.md
+    - name: Vite integration
+      href: ../docs/vite-integration.md
+    - name: GPU rendering
+      href: ../docs/gpu-rendering.md
+    - name: Accessibility & i18n
+      href: ../docs/accessibility-and-i18n.md
+    - name: Migrations
+      href: ../docs/migrations/0.27-dom-verdict-drag.md
+- name: Plugin Commands
+  href: commands/
+- name: API Reference
+  href: api/
+- name: window.__ryn (JS API)
+  href: js-api.md
+- name: ryn.json Schema
+  href: schema/ryn.schema.json
+- name: Why Ryn?
+  href: ../README.md
+- name: Security Policy
+  href: ../SECURITY.md
+- name: Roadmap
+  href: ../docs/ROADMAP.md

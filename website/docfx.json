@@ -1,0 +1,104 @@
+{
+  "rules": {
+    // The two source generators (Ryn.Ipc.Generator, Ryn.Callbacks.Generator) are netstandard2.0
+    // analyzer assemblies; docfx builds them but cannot load them with its own Roslyn, which
+    // emits one FailedToResolveAnalyzer warning per referencing project. Harmless for metadata
+    // extraction, so they are logged as info to keep the docs build signal clean.
+    "FailedToResolveAnalyzer": "info"
+  },
+  "metadata": [
+    {
+      "src": [
+        {
+          "files": [
+            "src/Ryn.Core/Ryn.Core.csproj",
+            "src/Ryn.Ipc/Ryn.Ipc.csproj",
+            "src/Ryn.Callbacks/Ryn.Callbacks.csproj",
+            "src/Ryn.Interop/Ryn.Interop.csproj",
+            "src/Ryn.Cli/Ryn.Cli.csproj",
+            "src/Ryn.Plugins.Audio/Ryn.Plugins.Audio.csproj",
+            "src/Ryn.Plugins.Badge/Ryn.Plugins.Badge.csproj",
+            "src/Ryn.Plugins.Clipboard/Ryn.Plugins.Clipboard.csproj",
+            "src/Ryn.Plugins.Dialog/Ryn.Plugins.Dialog.csproj",
+            "src/Ryn.Plugins.FileSystem/Ryn.Plugins.FileSystem.csproj",
+            "src/Ryn.Plugins.GlobalShortcut/Ryn.Plugins.GlobalShortcut.csproj",
+            "src/Ryn.Plugins.MenuBar/Ryn.Plugins.MenuBar.csproj",
+            "src/Ryn.Plugins.Notification/Ryn.Plugins.Notification.csproj",
+            "src/Ryn.Plugins.Shell/Ryn.Plugins.Shell.csproj",
+            "src/Ryn.Plugins.Sidecar/Ryn.Plugins.Sidecar.csproj",
+            "src/Ryn.Plugins.Tray/Ryn.Plugins.Tray.csproj",
+            "src/Ryn.Plugins.Updater/Ryn.Plugins.Updater.csproj",
+            "src/Ryn.Plugins.WebViewPane/Ryn.Plugins.WebViewPane.csproj"
+          ],
+          "src": ".."
+        }
+      ],
+      "dest": "api",
+      "properties": {
+        "GenerateDocumentationFile": "true",
+        "TreatWarningsAsErrors": "false"
+      },
+      "namespaceLayout": "nested",
+      "memberLayout": "samePage",
+      "enumSortOrder": "declaringOrder"
+    }
+  ],
+  "build": {
+    "output": "_site",
+    "template": ["default", "modern"],
+    "content": [
+      {
+        "files": ["api/**.yml", "api/**.md"],
+        "src": "."
+      },
+      {
+        "files": ["index.md", "js-api.md", "toc.yml"],
+        "src": "."
+      },
+      {
+        "files": ["commands/**/*.md", "commands/toc.yml"],
+        "src": "."
+      },
+      {
+        "files": ["docs/**.md", "docs/migrations/**.md", "docs/toc.yml"],
+        "exclude": ["docs/plan/**"],
+        "src": ".."
+      },
+      {
+        "files": ["SECURITY.md", "README.md", "packages/terminal/README.md"],
+        "src": ".."
+      }
+    ],
+    "resource": [
+      {
+        "files": ["schema/**"],
+        "src": "."
+      },
+      {
+        "files": ["assets/logo.png"],
+        "src": ".."
+      }
+    ],
+    "globalMetadata": {
+      "_appTitle": "Ryn",
+      "_appName": "Ryn",
+      "_appLogoPath": "assets/logo.png",
+      "_appFaviconPath": "assets/logo.png",
+      "_appFooter": "&copy; 2026 Moh. Ryn is MIT licensed. Built with <a href=\"https://dotnet.github.io/docfx\">docfx</a>.",
+      "_enableSearch": true,
+      "_gitContribute": {
+        "repo": "https://github.com/Yupmoh/Ryn",
+        "branch": "main"
+      },
+      "_gitUrlPattern": "github"
+    },
+    "fileMetadata": {
+      "_disableContribution": {
+        "commands/**": true
+      }
+    },
+    "sitemap": {
+      "baseUrl": "https://yupmoh.github.io/Ryn/"
+    }
+  }
+}

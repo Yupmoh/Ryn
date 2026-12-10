@@ -1,0 +1,37 @@
+# Sidebar table of contents for the guide pages under docs/ on the documentation
+# site (https://yupmoh.github.io/Ryn). docfx maps each href to its page in the same
+# folder; the top navigation bar lives in website/toc.yml.
+#
+# Adding a guide: create docs/<name>.md and add one entry here.
+- name: Getting Started
+  href: getting-started.md
+- name: Capabilities (ryn.json)
+  href: capabilities.md
+- name: Multi-window
+  href: multi-window.md
+- name: WebView panes
+  href: webview-panes.md
+- name: Custom title bars
+  href: custom-title-bars.md
+- name: Window backdrop
+  href: window-backdrop.md
+- name: Notifications
+  href: notifications.md
+- name: Vite integration
+  href: vite-integration.md
+- name: GPU rendering
+  href: gpu-rendering.md
+- name: Accessibility & i18n
+  href: accessibility-and-i18n.md
+- name: Architecture deep dive
+  href: architecture.md
+- name: Plugin authoring
+  href: plugin-authoring.md
+- name: Migrations
+  items:
+    - name: 0.27 DOM verdict drag
+      href: migrations/0.27-dom-verdict-drag.md
+    - name: 0.26 page zoom
+      href: migrations/0.26-page-zoom.md
+- name: Roadmap
+  href: ROADMAP.md
