@@ -518,7 +518,7 @@ public sealed class PathsService(IRynPaths paths)
 For a terminal UI, register `services.AddRynTerminal()` alongside `AddRynShell`,
 grant the required `terminal` capabilities, and use the first-party
 [`@ryn/terminal` client and xterm adapter](../packages/terminal/README.md).
-The [TerminalApp sample](../samples/TerminalApp) uses this acknowledged transport
+[TerminalApp sample](https://github.com/Yupmoh/Ryn/tree/main/samples/TerminalApp) uses this acknowledged transport
 by default: finite decoded-byte credit bounds delivery while the renderer is slow.
 The client ACKs consumer completion, not GPU paint. Its status includes retention,
 credit, pause duration and sampled ACK latency; state callbacks report observed

@@ -166,21 +166,11 @@ invoke('app.greet', {name:'W'})
                               |                              |
                               |                        return __ToJson(result)
                               |                              |
-                    <-- result = "\"Hello, W!\""
+                    <-- result = "\"Hello, W!\"" (HTTP body; the 200 is sent first)
                               |
-                    EscapeForJs(result)
-                    ExecuteOnUiThread(
-                      "window.__ryn._resolve(1,true,'...')"
-                    )
-                              |
-                    saucer_application_post() -> main thread
-                    saucer_webview_execute()
-                              |
-_resolve(1, true, data)       |
-  |
+x.onload = function()         |
   +-- clearTimeout
-  +-- delete pending[1]
-  +-- JSON.parse(data)
+  +-- JSON.parse(x.responseText)
   +-- resolve("Hello, W!")
 ```
 
@@ -188,7 +178,7 @@ _resolve(1, true, data)       |
 
 **XHR, not fetch**: The bridge uses `XMLHttpRequest` because it works reliably with custom URL schemes across all webview implementations. Fetch has inconsistent behavior with non-HTTP schemes in some WebKit versions.
 
-**Immediate 200 response**: The scheme handler returns an empty 200 immediately after receiving the request. The actual result is delivered later by calling `saucer_webview_execute()` to run `window.__ryn._resolve()`. This avoids blocking the webview's resource loading thread.
+**Immediate 200 response**: The scheme handler returns an empty 200 immediately after receiving the request; the command's actual result rides back on the `XMLHttpRequest` body (`x.onload` parses it). This avoids blocking the webview's resource loading thread.
 
 **Same-origin via ryn:// scheme**: Both content and IPC use the `ryn://app` origin. This eliminates CORS issues that arise when WebKit assigns a `null` origin to custom schemes.
 **Request limits**: `RynOptions.MaxRequestBodyBytes` bounds local-server request bodies (32 MiB by default). `RynOptions.IpcCommandTimeout` bounds how long JavaScript IPC waits for a host response.
