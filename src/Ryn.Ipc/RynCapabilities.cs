@@ -50,25 +50,33 @@ public sealed class RynCapabilities
 
     public void ThrowIfDenied(string command)
     {
-        if (!_enforced) return;
+        if (DenialReason(command) is { } reason)
+            throw new RynCommandDeniedException(command, reason);
+    }
+
+    /// <summary>Whether <paramref name="command"/> passes the same rules as <see cref="ThrowIfDenied"/>.</summary>
+    internal bool IsAllowed(string command) => DenialReason(command) is null;
+
+    private string? DenialReason(string command)
+    {
+        if (!_enforced) return null;
         ArgumentNullException.ThrowIfNull(command);
 
         // Known framework-internal commands bypass capability checks; unknown __ryn.* names do not.
         if (InternalCommands.Contains(command))
-            return;
+            return null;
 
         var dotIndex = command.IndexOf('.', StringComparison.Ordinal);
         if (dotIndex < 0)
-            throw new RynCommandDeniedException(command, "Command has no plugin prefix");
+            return "Command has no plugin prefix";
 
         var prefix = command[..dotIndex];
         var suffix = command[(dotIndex + 1)..];
 
         if (!_rules.TryGetValue(prefix, out var rule))
-            throw new RynCommandDeniedException(command, $"Plugin '{prefix}' is not configured in capabilities");
+            return $"Plugin '{prefix}' is not configured in capabilities";
 
-        if (!rule.IsAllowed(suffix))
-            throw new RynCommandDeniedException(command, $"Command '{suffix}' is denied for plugin '{prefix}'");
+        return rule.IsAllowed(suffix) ? null : $"Command '{suffix}' is denied for plugin '{prefix}'";
     }
 }
 
