@@ -17,8 +17,8 @@ public sealed class RynCallbackGenerator : IIncrementalGenerator
     private const string NavigatedContextFullName = "Ryn.Core.WebViewNavigatedContext";
     private const string NavigationDecisionFullName = "Ryn.Core.NavigationDecision";
     private const string DomReadyContextFullName = "Ryn.Core.WebViewDomReadyContext";
-    private const string LoadContextFullName = "Ryn.Core.WebViewLoadContext";
-    private const string PermissionContextFullName = "Ryn.Core.WebViewPermissionContext";
+    private const string LoadStateChangedContextFullName = "Ryn.Core.WebViewLoadStateChangedContext";
+    private const string PermissionRequestedContextFullName = "Ryn.Core.WebViewPermissionRequestedContext";
     private const string PermissionDecisionFullName = "Ryn.Core.WebViewPermissionDecision";
 
     public void Initialize(IncrementalGeneratorInitializationContext context)
@@ -78,8 +78,8 @@ public sealed class RynCallbackGenerator : IIncrementalGenerator
             CallbackKind.WebViewNavigating => context.SemanticModel.Compilation.GetTypeByMetadataName(NavigatingContextFullName),
             CallbackKind.WebViewNavigated => context.SemanticModel.Compilation.GetTypeByMetadataName(NavigatedContextFullName),
             CallbackKind.WebViewDomReady => context.SemanticModel.Compilation.GetTypeByMetadataName(DomReadyContextFullName),
-            CallbackKind.WebViewLoadStateChanged => context.SemanticModel.Compilation.GetTypeByMetadataName(LoadContextFullName),
-            CallbackKind.WebViewPermissionRequested => context.SemanticModel.Compilation.GetTypeByMetadataName(PermissionContextFullName),
+            CallbackKind.WebViewLoadStateChanged => context.SemanticModel.Compilation.GetTypeByMetadataName(LoadStateChangedContextFullName),
+            CallbackKind.WebViewPermissionRequested => context.SemanticModel.Compilation.GetTypeByMetadataName(PermissionRequestedContextFullName),
             _ => null,
         };
 

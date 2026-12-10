@@ -147,8 +147,8 @@ public sealed partial class RynApplication : IAsyncDisposable
             host.WebViewNavigatingHandler = _services.GetService<WebViewNavigatingHandler>();
             host.WebViewNavigatedHandler = _services.GetService<WebViewNavigatedHandler>();
             host.WebViewDomReadyHandler = _services.GetService<WebViewDomReadyHandler>();
-            host.WebViewLoadHandler = _services.GetService<WebViewLoadHandler>();
-            host.WebViewPermissionHandler = _services.GetService<WebViewPermissionHandler>();
+            host.WebViewLoadStateChangedHandler = _services.GetService<WebViewLoadStateChangedHandler>();
+            host.WebViewPermissionRequestedHandler = _services.GetService<WebViewPermissionRequestedHandler>();
             // Publish the live main window once it is fully initialized (inside OnReady, on the UI thread) so
             // deferred IRynWindow/IRynWebView injections and queued main-thread work resolve against it.
             host.MainWindowCreated = window => accessor.Window = window;

@@ -17,15 +17,15 @@ public sealed class DispatcherTests
 
     private static readonly WebViewDomReadyContext DomReadyContext = new(Window: null);
 
-    private static readonly WebViewLoadContext LoadContext = new(
-        Window: null,
-        Started: true,
-        Url: new Uri("https://example.test/next"));
+    private static readonly WebViewLoadStateChangedContext LoadContext = new(
+        State: WebViewLoadState.Started,
+        Url: new Uri("https://example.test/next"),
+        Window: null);
 
-    private static readonly WebViewPermissionContext PermissionContext = new(
-        Window: null,
+    private static readonly WebViewPermissionRequestedContext PermissionContext = new(
         Permission: WebViewPermissionKind.Geolocation,
-        Origin: new Uri("https://example.test"));
+        Origin: new Uri("https://example.test"),
+        Window: null);
 
     private static readonly IServiceProvider EmptyServices = new EmptyServiceProvider();
 
@@ -115,9 +115,22 @@ public sealed class DispatcherTests
     }
 
     [Fact]
-    public void DispatchWebViewPermissionRequested_NoRouters_Grants()
+    public void DispatchWebViewPermissionRequested_NoGroupDecidesPermissions_Denies()
     {
-        var dispatcher = CreateDispatcher();
+        var dispatcher = CreateDispatcher(new RecordingRouter(navigated: _ => { }));
+
+        var decision = dispatcher.DispatchWebViewPermissionRequested(PermissionContext);
+
+        decision.Should().Be(WebViewPermissionDecision.Deny);
+    }
+
+    [Fact]
+    public void DispatchWebViewPermissionRequested_GroupsWithoutPermissionCallbackAbstain()
+    {
+        var dispatcher = CreateDispatcher(
+            new RecordingRouter(navigated: _ => { }),
+            new RecordingRouter(permission: _ => WebViewPermissionDecision.Grant),
+            new RecordingRouter(domReady: _ => { }));
 
         var decision = dispatcher.DispatchWebViewPermissionRequested(PermissionContext);
 
@@ -155,8 +168,8 @@ public sealed class DispatcherTests
         Func<WebViewNavigatingContext, NavigationDecision>? navigating = null,
         Action<WebViewNavigatedContext>? navigated = null,
         Action<WebViewDomReadyContext>? domReady = null,
-        Action<WebViewLoadContext>? load = null,
-        Func<WebViewPermissionContext, WebViewPermissionDecision>? permission = null) : IRynCallbackRouter
+        Action<WebViewLoadStateChangedContext>? load = null,
+        Func<WebViewPermissionRequestedContext, WebViewPermissionDecision>? permission = null) : IRynCallbackRouter
     {
         public NavigationDecision OnWebViewNavigating(
             WebViewNavigatingContext context,
@@ -171,12 +184,16 @@ public sealed class DispatcherTests
             IServiceProvider _) => domReady?.Invoke(context);
 
         public void OnWebViewLoadStateChanged(
-            WebViewLoadContext context,
+            WebViewLoadStateChangedContext context,
             IServiceProvider _) => load?.Invoke(context);
 
+        public bool HandlesWebViewPermissionRequested => permission is not null;
+
         public WebViewPermissionDecision OnWebViewPermissionRequested(
-            WebViewPermissionContext context,
-            IServiceProvider _) => permission?.Invoke(context) ?? WebViewPermissionDecision.Grant;
+            WebViewPermissionRequestedContext context,
+            IServiceProvider _) =>
+            permission?.Invoke(context)
+            ?? throw new InvalidOperationException("A group without a permission callback must not be asked.");
     }
 
     private sealed class EmptyServiceProvider : IServiceProvider

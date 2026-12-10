@@ -84,12 +84,12 @@ internal sealed unsafe class NativeAppHost : IDisposable
     /// <summary>The IPC command handler applied to each window's webview. Assigned before <see cref="Run"/>.</summary>
     internal CommandDispatchHandler? CommandHandler { get; set; }
 
-    /// <summary>The navigation handlers applied to each window's webview. Assigned before <see cref="Run"/>.</summary>
+    /// <summary>The webview callback handlers applied to each window's webview. Assigned before <see cref="Run"/>.</summary>
     internal WebViewNavigatingHandler? WebViewNavigatingHandler { get; set; }
     internal WebViewNavigatedHandler? WebViewNavigatedHandler { get; set; }
     internal WebViewDomReadyHandler? WebViewDomReadyHandler { get; set; }
-    internal WebViewLoadHandler? WebViewLoadHandler { get; set; }
-    internal WebViewPermissionHandler? WebViewPermissionHandler { get; set; }
+    internal WebViewLoadStateChangedHandler? WebViewLoadStateChangedHandler { get; set; }
+    internal WebViewPermissionRequestedHandler? WebViewPermissionRequestedHandler { get; set; }
 
     internal void Run(CancellationToken cancellationToken)
     {
@@ -159,8 +159,8 @@ internal sealed unsafe class NativeAppHost : IDisposable
         if (WebViewNavigatingHandler is not null) main.SetWebViewNavigatingHandler(WebViewNavigatingHandler);
         if (WebViewNavigatedHandler is not null) main.SetWebViewNavigatedHandler(WebViewNavigatedHandler);
         if (WebViewDomReadyHandler is not null) main.SetWebViewDomReadyHandler(WebViewDomReadyHandler);
-        if (WebViewLoadHandler is not null) main.SetWebViewLoadHandler(WebViewLoadHandler);
-        if (WebViewPermissionHandler is not null) main.SetWebViewPermissionHandler(WebViewPermissionHandler);
+        if (WebViewLoadStateChangedHandler is not null) main.SetWebViewLoadStateChangedHandler(WebViewLoadStateChangedHandler);
+        if (WebViewPermissionRequestedHandler is not null) main.SetWebViewPermissionRequestedHandler(WebViewPermissionRequestedHandler);
         main.InitializeNative();
 
         // Publish the fully-initialized window only after InitializeNative, so anything the announcement wakes
@@ -223,8 +223,8 @@ internal sealed unsafe class NativeAppHost : IDisposable
         if (WebViewNavigatingHandler is not null) window.SetWebViewNavigatingHandler(WebViewNavigatingHandler);
         if (WebViewNavigatedHandler is not null) window.SetWebViewNavigatedHandler(WebViewNavigatedHandler);
         if (WebViewDomReadyHandler is not null) window.SetWebViewDomReadyHandler(WebViewDomReadyHandler);
-        if (WebViewLoadHandler is not null) window.SetWebViewLoadHandler(WebViewLoadHandler);
-        if (WebViewPermissionHandler is not null) window.SetWebViewPermissionHandler(WebViewPermissionHandler);
+        if (WebViewLoadStateChangedHandler is not null) window.SetWebViewLoadStateChangedHandler(WebViewLoadStateChangedHandler);
+        if (WebViewPermissionRequestedHandler is not null) window.SetWebViewPermissionRequestedHandler(WebViewPermissionRequestedHandler);
         window.InitializeNative();
         return window;
     }

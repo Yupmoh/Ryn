@@ -18,10 +18,10 @@ public delegate void WebViewDomReadyHandler(WebViewDomReadyContext context);
 /// <summary>
 /// Handles a webview main-frame load starting or finishing. Registered by Ryn.Callbacks via AddRynCallbacks().
 /// </summary>
-public delegate void WebViewLoadHandler(WebViewLoadContext context);
+public delegate void WebViewLoadStateChangedHandler(WebViewLoadStateChangedContext context);
 
 /// <summary>
-/// Handles a webview permission request and decides it synchronously. Registered by Ryn.Callbacks via
-/// AddRynCallbacks().
+/// Decides a webview permission request synchronously. Registered by Ryn.Callbacks via AddRynCallbacks() when a
+/// registered callback group decides permissions; without one, Ryn leaves permission requests to the engine.
 /// </summary>
-public delegate WebViewPermissionDecision WebViewPermissionHandler(WebViewPermissionContext context);
+public delegate WebViewPermissionDecision WebViewPermissionRequestedHandler(WebViewPermissionRequestedContext context);

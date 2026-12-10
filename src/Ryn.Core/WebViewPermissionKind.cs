@@ -1,16 +1,17 @@
 namespace Ryn.Core;
 
 /// <summary>
-/// Capabilities a page is asking the native engine to grant, as a flags set (a getUserMedia call for
-/// camera and microphone arrives as both bits in one request). The bit values mirror
-/// <c>saucer_permission_type</c>, so the native mask casts directly; which capabilities actually
-/// surface varies by engine (macOS WKWebView reports media capture; WebKitGTK also reports
-/// geolocation, notifications, and more; WebView2 covers a similar set).
+/// Capabilities a page is asking the native engine to grant, as a flags set. The bit values mirror
+/// <c>saucer_permission_type</c>, so the native mask casts directly. What surfaces depends on the engine: macOS
+/// WKWebView reports only camera and microphone capture (both bits in one request for a combined
+/// <c>getUserMedia</c> call); WebKitGTK reports media and screen capture, geolocation, notifications, clipboard
+/// read, pointer lock and device info (combined capture again in one request); WebView2 reports camera and
+/// microphone as separate requests, plus geolocation, notifications, clipboard read and local fonts.
 /// </summary>
 [Flags]
 public enum WebViewPermissionKind
 {
-    /// <summary>The engine did not classify the request (no capability bits set).</summary>
+    /// <summary>The engine did not classify the request (for example a WebKitGTK storage-access request).</summary>
     None = 0,
 
     /// <summary>Audio capture, e.g. <c>navigator.mediaDevices.getUserMedia({ audio: … })</c>.</summary>
@@ -25,7 +26,7 @@ public enum WebViewPermissionKind
     /// <summary>Pointer lock (mouse lock).</summary>
     MouseLock = 1 << 3,
 
-    /// <summary>Device information (e.g. local fonts on WebView2).</summary>
+    /// <summary>Device information: media device labels on WebKitGTK, local fonts on WebView2.</summary>
     DeviceInfo = 1 << 4,
 
     /// <summary>Geolocation.</summary>

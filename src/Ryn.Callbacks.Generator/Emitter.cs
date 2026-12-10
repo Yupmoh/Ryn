@@ -141,10 +141,9 @@ internal static class Emitter
             source.AppendLine("        return global::Ryn.Core.NavigationDecision.Allow;");
         }
         source.AppendLine("    }");
-        source.AppendLine();
         EmitVoidMethod(source, "OnWebViewNavigated", "global::Ryn.Core.WebViewNavigatedContext", group, navigated);
         EmitVoidMethod(source, "OnWebViewDomReady", "global::Ryn.Core.WebViewDomReadyContext", group, domReady);
-        EmitVoidMethod(source, "OnWebViewLoadStateChanged", "global::Ryn.Core.WebViewLoadContext", group, loadStateChanged);
+        EmitVoidMethod(source, "OnWebViewLoadStateChanged", "global::Ryn.Core.WebViewLoadStateChangedContext", group, loadStateChanged);
         EmitPermissionMethod(source, group, permissionRequested);
         source.AppendLine("}");
     }
@@ -152,8 +151,9 @@ internal static class Emitter
     private static void EmitVoidMethod(StringBuilder source, string methodName, string contextType,
         CallbackGroup group, CallbackInfo? callback)
     {
+        source.AppendLine();
         source.Append("    public void ").Append(methodName).AppendLine("(");
-        source.AppendLine("        ").Append(contextType).AppendLine(" context,");
+        source.Append("        ").Append(contextType).AppendLine(" context,");
         source.AppendLine("        global::System.IServiceProvider services)");
         source.AppendLine("    {");
         if (callback is { } callbackInfo)
@@ -168,8 +168,14 @@ internal static class Emitter
 
     private static void EmitPermissionMethod(StringBuilder source, CallbackGroup group, CallbackInfo? callback)
     {
+        // A group without a permission callback reports so and is never asked; its Deny only matters to a caller
+        // that ignores HandlesWebViewPermissionRequested, and then fails closed.
+        source.AppendLine();
+        source.Append("    public bool HandlesWebViewPermissionRequested => ")
+            .Append(callback is null ? "false" : "true").AppendLine(";");
+        source.AppendLine();
         source.AppendLine("    public global::Ryn.Core.WebViewPermissionDecision OnWebViewPermissionRequested(");
-        source.AppendLine("        global::Ryn.Core.WebViewPermissionContext context,");
+        source.AppendLine("        global::Ryn.Core.WebViewPermissionRequestedContext context,");
         source.AppendLine("        global::System.IServiceProvider services)");
         source.AppendLine("    {");
         if (callback is { } callbackInfo)
@@ -181,7 +187,7 @@ internal static class Emitter
         }
         else
         {
-            source.AppendLine("        return global::Ryn.Core.WebViewPermissionDecision.Grant;");
+            source.AppendLine("        return global::Ryn.Core.WebViewPermissionDecision.Deny;");
         }
         source.AppendLine("    }");
     }
@@ -250,8 +256,8 @@ internal static class Emitter
         CallbackKind.WebViewNavigating => "Ryn.Core.WebViewNavigatingContext",
         CallbackKind.WebViewNavigated => "Ryn.Core.WebViewNavigatedContext",
         CallbackKind.WebViewDomReady => "Ryn.Core.WebViewDomReadyContext",
-        CallbackKind.WebViewLoadStateChanged => "Ryn.Core.WebViewLoadContext",
-        CallbackKind.WebViewPermissionRequested => "Ryn.Core.WebViewPermissionContext",
+        CallbackKind.WebViewLoadStateChanged => "Ryn.Core.WebViewLoadStateChangedContext",
+        CallbackKind.WebViewPermissionRequested => "Ryn.Core.WebViewPermissionRequestedContext",
         _ => "a supported callback context",
     };
 
@@ -264,5 +270,4 @@ internal static class Emitter
         CallbackKind.WebViewPermissionRequested => "Ryn.Core.WebViewPermissionDecision",
         _ => "a supported callback return type",
     };
-
 }

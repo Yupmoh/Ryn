@@ -15,8 +15,16 @@ public interface IRynCallbackRouter
     public void OnWebViewDomReady(WebViewDomReadyContext context, IServiceProvider services);
 
     /// <summary>Invokes this router's handlers when a webview main-frame load starts or finishes.</summary>
-    public void OnWebViewLoadStateChanged(WebViewLoadContext context, IServiceProvider services);
+    public void OnWebViewLoadStateChanged(WebViewLoadStateChangedContext context, IServiceProvider services);
 
-    /// <summary>Invokes this router's handlers for a webview permission request; the first deny wins.</summary>
-    public WebViewPermissionDecision OnWebViewPermissionRequested(WebViewPermissionContext context, IServiceProvider services);
+    /// <summary>
+    /// Whether this router's group declares a <see cref="RynCallbackKind.WebViewPermissionRequested"/> callback.
+    /// Only such routers are asked to decide permission requests.
+    /// </summary>
+    public bool HandlesWebViewPermissionRequested { get; }
+
+    /// <summary>Invokes this router's permission handler; only called when <see cref="HandlesWebViewPermissionRequested"/>.</summary>
+    public WebViewPermissionDecision OnWebViewPermissionRequested(
+        WebViewPermissionRequestedContext context,
+        IServiceProvider services);
 }

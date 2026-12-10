@@ -15,10 +15,15 @@ public static class RynCallbackServiceCollectionExtensions
             sp.GetRequiredService<RynCallbackDispatcher>().DispatchWebViewNavigated);
         services.AddSingleton<WebViewDomReadyHandler>(sp =>
             sp.GetRequiredService<RynCallbackDispatcher>().DispatchWebViewDomReady);
-        services.AddSingleton<WebViewLoadHandler>(sp =>
+        services.AddSingleton<WebViewLoadStateChangedHandler>(sp =>
             sp.GetRequiredService<RynCallbackDispatcher>().DispatchWebViewLoadStateChanged);
-        services.AddSingleton<WebViewPermissionHandler>(sp =>
-            sp.GetRequiredService<RynCallbackDispatcher>().DispatchWebViewPermissionRequested);
+        // Resolves to null unless a registered group decides permissions: Ryn only intercepts permission requests
+        // for an app that asked to, and otherwise leaves them to the engine's own default.
+        services.AddSingleton<WebViewPermissionRequestedHandler>(sp =>
+        {
+            var dispatcher = sp.GetRequiredService<RynCallbackDispatcher>();
+            return dispatcher.HandlesWebViewPermissionRequested ? dispatcher.DispatchWebViewPermissionRequested : null!;
+        });
         return services;
     }
 }

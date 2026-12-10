@@ -8,11 +8,13 @@ namespace Ryn.Callbacks;
 public sealed partial class RynCallbackDispatcher
 {
     private readonly IRynCallbackRouter[] _routers;
+    private readonly IRynCallbackRouter[] _permissionRouters;
     private readonly IServiceProvider _services;
 
     public RynCallbackDispatcher(IEnumerable<IRynCallbackRouter> routers, IServiceProvider services)
     {
         _routers = routers.ToArray();
+        _permissionRouters = Array.FindAll(_routers, static router => router.HandlesWebViewPermissionRequested);
         _services = services;
 
         // Each [RynCallback] class only runs once its generated Add<ClassName>() registers its router, and only
@@ -48,22 +50,28 @@ public sealed partial class RynCallbackDispatcher
     }
 
     /// <summary>Invokes all load-state callbacks.</summary>
-    public void DispatchWebViewLoadStateChanged(WebViewLoadContext context)
+    public void DispatchWebViewLoadStateChanged(WebViewLoadStateChangedContext context)
     {
         for (var i = 0; i < _routers.Length; i++)
             _routers[i].OnWebViewLoadStateChanged(context, _services);
     }
 
-    /// <summary>Invokes permission callbacks until one denies (deny wins, fail closed).</summary>
-    public WebViewPermissionDecision DispatchWebViewPermissionRequested(WebViewPermissionContext context)
+    /// <summary>Whether any registered group decides permission requests.</summary>
+    internal bool HandlesWebViewPermissionRequested => _permissionRouters.Length > 0;
+
+    /// <summary>
+    /// Asks every group that decides permissions, in registration order. The first <see cref="WebViewPermissionDecision.Deny"/>
+    /// stops dispatch; the request is granted only when at least one group granted it and none denied.
+    /// </summary>
+    public WebViewPermissionDecision DispatchWebViewPermissionRequested(WebViewPermissionRequestedContext context)
     {
-        for (var i = 0; i < _routers.Length; i++)
+        for (var i = 0; i < _permissionRouters.Length; i++)
         {
-            if (_routers[i].OnWebViewPermissionRequested(context, _services) == WebViewPermissionDecision.Deny)
+            if (_permissionRouters[i].OnWebViewPermissionRequested(context, _services) == WebViewPermissionDecision.Deny)
                 return WebViewPermissionDecision.Deny;
         }
 
-        return WebViewPermissionDecision.Grant;
+        return HandlesWebViewPermissionRequested ? WebViewPermissionDecision.Grant : WebViewPermissionDecision.Deny;
     }
 
     private static partial class Log

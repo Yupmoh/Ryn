@@ -104,7 +104,7 @@ public sealed class GeneratorDiagnosticTests
             public static class Callbacks
             {
                 [RynCallback(RynCallbackKind.WebViewPermissionRequested)]
-                public static void OnPermission(WebViewPermissionContext context) { }
+                public static void OnPermission(WebViewPermissionRequestedContext context) { }
             }
             """);
 
@@ -123,7 +123,7 @@ public sealed class GeneratorDiagnosticTests
             public static class Callbacks
             {
                 [RynCallback(RynCallbackKind.WebViewPermissionRequested)]
-                public static WebViewPermissionDecision OnPermission(WebViewLoadContext context) =>
+                public static WebViewPermissionDecision OnPermission(WebViewLoadStateChangedContext context) =>
                     WebViewPermissionDecision.Grant;
             }
             """);
@@ -165,7 +165,7 @@ public sealed class GeneratorDiagnosticTests
                 public static void OnDomReady(WebViewDomReadyContext context) { }
 
                 [RynCallback(RynCallbackKind.WebViewPermissionRequested)]
-                public static WebViewPermissionDecision OnPermission(WebViewPermissionContext context) =>
+                public static WebViewPermissionDecision OnPermission(WebViewPermissionRequestedContext context) =>
                     WebViewPermissionDecision.Grant;
             }
             """);
