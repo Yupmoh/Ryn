@@ -161,7 +161,12 @@ jobs:
             echo "Checksum verified for $ARCHIVE ($EXPECTED)"
 
             if [[ "${{ matrix.archive-ext }}" == ".zip" ]]; then
-              unzip -o "/tmp/$ARCHIVE" -d "$DEST"
+              # The windows-latest image no longer ships unzip in Git Bash; 7-Zip is preinstalled there.
+              if command -v unzip >/dev/null 2>&1; then
+                unzip -o "/tmp/$ARCHIVE" -d "$DEST"
+              else
+                7z x -y "-o$DEST" "/tmp/$ARCHIVE"
+              fi
             else
               tar -xzf "/tmp/$ARCHIVE" -C "$DEST"
             fi

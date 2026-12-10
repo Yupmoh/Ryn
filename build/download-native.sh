@@ -264,7 +264,16 @@ download_rid() {
 
     echo "    Extracting to $dest..."
     if [[ "$ext" == ".zip" ]]; then
-        unzip -o "$tmp_file" -d "$dest"
+        # Git Bash on Windows may lack unzip; fall back to 7-Zip there.
+        if command -v unzip >/dev/null 2>&1; then
+            unzip -o "$tmp_file" -d "$dest"
+        elif command -v 7z >/dev/null 2>&1; then
+            (cd "$dest" && 7z x -y "$tmp_file" >/dev/null)
+        else
+            echo "Error: extracting $archive_name needs unzip or 7z." >&2
+            rm -f "$tmp_file"
+            return 1
+        fi
     else
         tar -xzf "$tmp_file" -C "$dest"
     fi
