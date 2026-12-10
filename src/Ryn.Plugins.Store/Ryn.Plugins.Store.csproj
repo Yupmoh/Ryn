@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>Ryn.Plugins.Store</RootNamespace>
+    <Description>Persistent key-value store plugin for Ryn applications</Description>
+    <PackageTags>ryn;plugin;store;settings</PackageTags>
+    <!-- CA1003: the service uses a simple Action<StoreChange> event, matching the notification plugin. -->
+    <NoWarn>IL2026;IL3050;CA1062;CA2227;CA1002;CA1003</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Ryn.Plugins.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Ryn.Core\Ryn.Core.csproj" />
+    <ProjectReference Include="..\Ryn.Ipc\Ryn.Ipc.csproj" />
+    <ProjectReference Include="..\Ryn.Ipc.Generator\Ryn.Ipc.Generator.csproj"
+                      OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+</Project>

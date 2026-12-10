@@ -1,0 +1,30 @@
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Ryn.Core;
+
+namespace Ryn.Plugins.Store;
+
+public static class StoreServiceCollectionExtensions
+{
+    /// <summary>
+    /// Registers the store plugin. The default persistence directory is
+    /// <c>&lt;LocalAppData&gt;/Ryn/&lt;ApplicationId&gt;/store</c> (derived from <see cref="RynOptions.ApplicationId"/>;
+    /// when the app id is unset, the entry assembly name). Override with
+    /// <c>configure</c> → <see cref="StoreOptions.DataDirectory"/> for tests or portable installs.
+    /// </summary>
+    public static IServiceCollection AddRynStore(this IServiceCollection services, Action<StoreOptions>? configure = null)
+    {
+        var options = new StoreOptions();
+        configure?.Invoke(options);
+        services.AddSingleton(options);
+        services.AddSingleton(sp => new StoreService(
+            sp.GetRequiredService<StoreOptions>(),
+            sp.GetService<IRynPaths>(),
+            sp.GetService<RynOptions>()?.ApplicationId,
+            logger: sp.GetService<ILogger<StoreService>>()));
+        services.AddSingleton<StorePlugin>();
+        services.AddSingleton<IRynPlugin>(sp => sp.GetRequiredService<StorePlugin>());
+        services.AddStoreCommands(); // generated
+        return services;
+    }
+}
