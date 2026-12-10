@@ -123,6 +123,10 @@ internal static class Program
                 continue;
             }
 
+            // The `--flag=value` form carries its own value; it consumes nothing.
+            if (spec.IsValueFlagAssignment(arg))
+                continue;
+
             error = $"Unknown option '{arg}' for 'ryn {spec.Name}'.";
             return false;
         }
@@ -188,6 +192,18 @@ internal static class Program
 
         internal bool IsValueFlag(string arg) => Contains(ValueFlags, arg);
 
+        // The `--flag=value` form of a value flag: valid, and it consumes no following token.
+        internal bool IsValueFlagAssignment(string arg)
+        {
+            foreach (var flag in ValueFlags)
+            {
+                if (arg.StartsWith(flag + "=", StringComparison.Ordinal))
+                    return true;
+            }
+
+            return false;
+        }
+
         internal void PrintHelp() => Console.WriteLine(Usage);
 
         private static bool Contains(string[] flags, string arg)
@@ -207,15 +223,18 @@ internal static class Program
         internal static readonly CommandSpec New = new(
             "new",
             BooleanFlags: ["--vite"],
-            ValueFlags: [],
+            ValueFlags: ["--template"],
             Usage: """
-                Usage: ryn new <name> [--vite]
+                Usage: ryn new <name> [--template <plain|vite|react|vue|svelte>]
 
                 Create a new Ryn project in a subdirectory named <name>.
 
                 Options:
-                  --vite        Scaffold a Vite (TypeScript) frontend
-                  -h, --help    Show this help
+                  --template <t>  Frontend scaffold: plain (default, HTML), vite (TypeScript),
+                                  react, vue, or svelte. Without this flag an interactive
+                                  picker runs when stdin is a terminal.
+                  --vite          Alias for --template vite
+                  -h, --help      Show this help
                 """);
 
         internal static readonly CommandSpec Dev = new(

@@ -2,7 +2,7 @@ using System.Diagnostics;
 
 namespace Ryn.Cli.Commands;
 
-internal static class NewCommand
+internal static partial class NewCommand
 {
     /// <summary>
     /// Version of the <c>Ryn</c> metapackage that generated projects reference. Derived from the CLI's own
@@ -16,12 +16,67 @@ internal static class NewCommand
     {
         if (args.Length == 0)
         {
-            Console.Error.WriteLine("Usage: ryn new <name> [--vite]");
+            Console.Error.WriteLine("Usage: ryn new <name> [--vite | --template <plain|vite|react|vue|svelte>]");
             return 1;
         }
 
         var name = args[0];
-        var useVite = args.Contains("--vite");
+
+        // Template selection. `--vite` stays as the legacy alias for `--template vite` and also
+        // suppresses the interactive picker (it IS a template choice). Unknown `--` options are
+        // rejected instead of silently ignored: with template selection, a misspelled flag would
+        // otherwise quietly scaffold the wrong frontend.
+        FrontendTemplate? template = null;
+        for (var i = 1; i < args.Length; i++)
+        {
+            var arg = args[i];
+            if (arg == "--vite")
+            {
+                template = FrontendTemplate.Vite;
+            }
+            else if (arg == "--template")
+            {
+                if (i + 1 >= args.Length || args[i + 1].StartsWith("--", StringComparison.Ordinal))
+                {
+                    Console.Error.WriteLine("The --template option requires a value: plain, vite, react, vue, or svelte.");
+                    return 1;
+                }
+
+                var value = args[++i];
+                if (!TryParseTemplateName(value, out var parsed))
+                {
+                    Console.Error.WriteLine($"Unknown template '{value}'. Valid templates: plain, vite, react, vue, svelte.");
+                    return 1;
+                }
+
+                template = parsed;
+            }
+            else if (arg.StartsWith("--template=", StringComparison.Ordinal))
+            {
+                var value = arg["--template=".Length..];
+                if (!TryParseTemplateName(value, out var parsed))
+                {
+                    Console.Error.WriteLine($"Unknown template '{value}'. Valid templates: plain, vite, react, vue, svelte.");
+                    return 1;
+                }
+
+                template = parsed;
+            }
+            else if (arg.StartsWith("--", StringComparison.Ordinal))
+            {
+                Console.Error.WriteLine($"Unknown option: {arg}");
+                Console.Error.WriteLine("Usage: ryn new <name> [--vite | --template <plain|vite|react|vue|svelte>]");
+                return 1;
+            }
+        }
+
+        // The interactive picker runs only when stdin is an interactive terminal and no template flag
+        // was given. Non-interactive callers (scripts, CI, tests) keep the historical default: the
+        // plain HTML scaffold — exactly what `ryn new <name>` produced before templates existed.
+        if (template is null && !Console.IsInputRedirected)
+            template = PromptForTemplate();
+
+        var selected = template ?? FrontendTemplate.Plain;
         if (ValidateProjectName(name) is { } nameError)
         {
             Console.Error.WriteLine(nameError);
@@ -45,11 +100,11 @@ internal static class NewCommand
         File.WriteAllText(Path.Combine(targetDir, "appsettings.json"), GetAppSettings(name));
         File.WriteAllText(Path.Combine(targetDir, "ryn.json"), GetRynJson());
 
-        if (useVite)
+        if (selected != FrontendTemplate.Plain)
         {
             File.WriteAllText(Path.Combine(targetDir, "Program.cs"), GetViteProgramCs(name));
-            ScaffoldViteFrontend(targetDir, name);
-            Console.WriteLine("  Created Vite frontend");
+            ScaffoldFrontend(targetDir, name, selected);
+            Console.WriteLine($"  Created {DescribeTemplate(selected)} frontend");
         }
         else
         {
@@ -121,7 +176,7 @@ internal static class NewCommand
         Console.WriteLine($"  Project '{name}' created successfully!");
         Console.WriteLine();
 
-        if (useVite)
+        if (selected != FrontendTemplate.Plain)
         {
             Console.WriteLine($"  cd {name}/frontend");
             Console.WriteLine("  npm install");

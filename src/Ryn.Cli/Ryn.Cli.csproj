@@ -15,6 +15,11 @@
     <RollForward>Major</RollForward>
     <NoWarn>CA1303</NoWarn>
   </PropertyGroup>
+  <!-- Lets Ryn.Cli.Tests unit-test the template parsing/picker helpers directly; behavioral
+       CLI coverage still runs the CLI out-of-process (see NewCommandTests). -->
+  <ItemGroup>
+    <InternalsVisibleTo Include="Ryn.Cli.Tests" />
+  </ItemGroup>
 
   <!-- Default Ryn app icons, embedded so `ryn bundle` can brand an app that ships no icon of its own. -->
   <ItemGroup>
