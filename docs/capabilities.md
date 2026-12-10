@@ -93,7 +93,8 @@ Notes:
 ## Http `urlScope`
 
 `urlScope` restricts which URLs `http.fetch` may contact. Entries are full-URL globs matched
-against the normalized request URL (scheme, host, optional `:port`, path, query):
+against the normalized request URL (scheme, host, optional `:port`, path — the query string is not
+part of the match):
 
 ```json
 "http": { "allow": ["fetch"], "urlScope": ["https://api.example.com/**", "https://*.example.com:8443/*"] }
@@ -101,10 +102,13 @@ against the normalized request URL (scheme, host, optional `:port`, path, query)
 
 - `*` matches within one segment (no `/`), `**` across segments; matching is case-insensitive.
 - Default ports are stripped, so a `https://host/**` scope covers `https://host:443/...` too.
+- The path is matched after resolving dot segments and decoding `%2F`/`%5C`, so an encoded
+  `../` cannot step outside a path-prefix scope.
 - **Deny-by-default:** with no scopes configured (here or via `HttpOptions.AllowedScopes`), every
-  fetch is rejected. An empty `"urlScope": []` is an explicit deny-all that overrides the
-  programmatic scopes; declared urlScopes otherwise act as an additional ceiling the programmatic
-  scopes must also satisfy.
+  fetch is rejected. Like `fs.scope`, declared urlScopes are the maximum allowed set: they are used
+  directly when the app sets no programmatic scopes, and otherwise act as a ceiling the programmatic
+  scopes must also satisfy. An empty `"urlScope": []` is an explicit deny-all that overrides the
+  programmatic scopes.
 - Every redirect hop is re-checked against the scopes, and private/loopback/link-local destinations
   (checked on the resolved IP) are blocked unless the app sets `AllowPrivateNetworks`.
   See [docs/http.md](http.md) for the full policy reference.
