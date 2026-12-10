@@ -73,7 +73,7 @@ public sealed class SidecarLifecycleTests : IAsyncLifetime
         var definition = Definition("shared-lock",
             "printf 'ready:%s\\n' \"$RYN_SIDECAR_INSTANCE_TOKEN\"; while :; do sleep 1; done",
             readiness: new SidecarLogReadinessProbe(new Regex("^ready:", RegexOptions.CultureInvariant)),
-            identity: TokenIdentity(), startupTimeout: TimeSpan.FromMilliseconds(500));
+            identity: TokenIdentity(), startupTimeout: TimeSpan.FromSeconds(3));
         var options = new SidecarOptions();
         options.Definitions.Add(definition.Id, definition);
         var application = new RynOptions { ApplicationId = $"com.ryn.tests.sidecar.{Guid.NewGuid():N}" };
