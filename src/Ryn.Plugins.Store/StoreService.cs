@@ -1,4 +1,6 @@
 using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using Ryn.Core;
@@ -14,14 +16,29 @@ public sealed record StoreChange(string Store, string? Key, string? ValueJson);
 
 /// <summary>
 /// Persistent, thread-safe JSON key-value storage for one application. Values are arbitrary JSON kept
-/// in named store files under a per-user, per-app data directory. Every flush is an atomic
-/// temp-file + fsync + rename swap, with the previous file kept as a <c>.bak</c> so a crash between the
-/// two renames recovers instead of losing data. A corrupt store file is never silently wiped: it is
-/// preserved under a <c>.corrupt-&lt;timestamp&gt;</c> name and the error is surfaced through
-/// <see cref="LoadErrors"/> (and, when no backup can recover the data, by throwing on access).
+/// in named store files under a private per-user, per-app data directory. Every flush is an atomic
+/// temp-file + fsync + replace swap that keeps the previous file as a <c>.bak</c>, and pending writes
+/// are flushed when the service is disposed and when the process exits normally. A corrupt store file
+/// is never silently wiped: it is preserved under a <c>.corrupt-&lt;timestamp&gt;</c> name and the error
+/// is surfaced through <see cref="LoadErrors"/> (and, when no backup can recover the data, by refusing
+/// writes).
 /// </summary>
 public sealed partial class StoreService : IDisposable
 {
+    // A store file nests every value one level deeper than the value itself, and both the file reader
+    // and the change-event bridge parse with System.Text.Json's default depth limit of 64.
+    private const int MaxValueDepth = 63;
+
+    // Back-off before retrying a flush that failed (disk full, permissions): long enough not to spin.
+    private static readonly TimeSpan FlushRetryDelay = TimeSpan.FromSeconds(5);
+
+    private static readonly string[] ReservedDeviceNames =
+    [
+        "con", "prn", "aux", "nul",
+        "com0", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8", "com9",
+        "lpt0", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9",
+    ];
+
     private readonly StoreOptions _options;
     private readonly string _dataDirectory;
     private readonly ILogger? _logger;
@@ -33,39 +50,44 @@ public sealed partial class StoreService : IDisposable
     /// <summary>Raised for every mutation, after the in-memory state has been updated.</summary>
     public event Action<StoreChange>? Changed;
 
-    /// <summary>Creates the service. <paramref name="dataDirectory"/> overrides
-    /// <see cref="StoreOptions.DataDirectory"/> (test seam); when both are unset the directory is
-    /// derived from <see cref="IRynPaths"/> and the application identifier.</summary>
+    /// <summary>Creates the service. The data directory is <see cref="StoreOptions.DataDirectory"/> when
+    /// set; otherwise <c>&lt;LocalAppData&gt;/Ryn/&lt;applicationId&gt;/store</c> from <paramref name="paths"/>
+    /// (the platform defaults when null), where a null <paramref name="applicationId"/> falls back to the
+    /// entry assembly name. The directory is created private to the current user.</summary>
     public StoreService(
         StoreOptions options,
         IRynPaths? paths = null,
         string? applicationId = null,
-        string? dataDirectory = null,
         ILogger? logger = null)
     {
         ArgumentNullException.ThrowIfNull(options);
         _options = options;
         _logger = logger;
-        var directory = dataDirectory ?? options.DataDirectory;
+        var directory = options.DataDirectory;
         if (string.IsNullOrWhiteSpace(directory))
         {
-            var id = applicationId ?? InferApplicationId();
-            var local = paths?.LocalAppData ?? Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-            if (string.IsNullOrWhiteSpace(local))
-                local = Path.GetTempPath();
-            directory = Path.Combine(local, "Ryn", id, "store");
+            var id = string.IsNullOrWhiteSpace(applicationId) ? InferApplicationId() : applicationId;
+            if (id is "." or ".." || id.IndexOfAny(['/', '\\']) >= 0 || Path.IsPathRooted(id))
+                throw new ArgumentException(
+                    $"Application id '{id}' cannot be used as a directory name (no path separators, '.' or '..').",
+                    nameof(applicationId));
+            directory = Path.Combine((paths ?? new RynPaths()).LocalAppData, "Ryn", id, "store");
         }
         _dataDirectory = Path.GetFullPath(directory);
-        Directory.CreateDirectory(_dataDirectory);
+        CreatePrivateDirectory(_dataDirectory);
+
+        // Debounced writes must not die with the process: apps typically end with app.Run() returning
+        // from Main without disposing the service provider, so flush at process exit as well.
+        AppDomain.CurrentDomain.ProcessExit += OnProcessExit;
     }
 
-    /// <summary>Directory the store files live in (created on startup).</summary>
+    /// <summary>Directory the store files live in (created on startup, private to the current user).</summary>
     public string DataDirectory => _dataDirectory;
 
     /// <summary>
-    /// One entry per named store whose file failed to load at startup: the store name and a description
-    /// of the error, including the path where the corrupt original was preserved. The store file itself
-    /// is never deleted or overwritten in that situation.
+    /// One entry per named store whose file failed to load: the store name and a description of the
+    /// error, including the path where a corrupt original was preserved. The store file itself is never
+    /// deleted or overwritten in that situation.
     /// </summary>
     public IReadOnlyDictionary<string, string> LoadErrors
     {
@@ -84,15 +106,18 @@ public sealed partial class StoreService : IDisposable
             return store.Data.TryGetValue(key, out var value) ? value : null;
     }
 
-    /// <summary>Writes one value. Accepts any raw JSON text. Returns once the in-memory state (and the
-    /// change event) reflects the write; the debounced file flush lands shortly after.</summary>
+    /// <summary>Writes one value. Accepts any raw JSON text nested at most 63 levels deep. Returns once
+    /// the in-memory state (and the change event) reflects the write; the debounced file flush lands
+    /// shortly after.</summary>
     public void Set(string storeName, string key, string valueJson)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(key);
-        ValidateRawJson(valueJson);
-        if (_options.MaxValueBytes > 0 && valueJson.Length > _options.MaxValueBytes)
+        ArgumentNullException.ThrowIfNull(valueJson);
+        var valueBytes = Encoding.UTF8.GetByteCount(valueJson);
+        if (_options.MaxValueBytes > 0 && valueBytes > _options.MaxValueBytes)
             throw new InvalidOperationException(
-                $"Value is {valueJson.Length} bytes, exceeding the {_options.MaxValueBytes}-byte limit (StoreOptions.MaxValueBytes).");
+                $"Value is {valueBytes} bytes, exceeding the {_options.MaxValueBytes}-byte limit (StoreOptions.MaxValueBytes).");
+        ValidateRawJson(valueJson);
 
         var store = GetStore(storeName);
         StoreChange? change;
@@ -116,8 +141,7 @@ public sealed partial class StoreService : IDisposable
                     $"the configured limit of {_options.MaxStoreBytes} bytes (StoreOptions.MaxStoreBytes).");
             }
 
-            store.PendingBytes = bytes;
-            store.Dirty = true;
+            store.MarkDirty(bytes);
             change = new StoreChange(store.StoreName, key, valueJson);
         }
 
@@ -135,8 +159,7 @@ public sealed partial class StoreService : IDisposable
             ThrowIfReadOnly(store);
             if (!store.Data.Remove(key))
                 return false;
-            store.PendingBytes = Serialize(store.Data);
-            store.Dirty = true;
+            store.MarkDirty(Serialize(store.Data));
             change = new StoreChange(store.StoreName, key, null);
         }
 
@@ -172,8 +195,7 @@ public sealed partial class StoreService : IDisposable
             if (store.Data.Count == 0)
                 return;
             store.Data.Clear();
-            store.PendingBytes = [];
-            store.Dirty = true;
+            store.MarkDirty(Serialize(store.Data));
             change = new StoreChange(store.StoreName, null, null);
         }
 
@@ -185,22 +207,23 @@ public sealed partial class StoreService : IDisposable
     public void FlushNow(string storeName)
     {
         var store = GetStore(storeName);
-        FlushStore(store);
+        WriteStore(store);
     }
 
-    /// <summary>Strict store-name check. Rejects empty names, anything over 64 characters, and every
-    /// character that could participate in a path traversal; the name is joined directly onto the data
-    /// directory, so the file name alone must be safe.</summary>
+    /// <summary>Strict store-name check: 1-64 characters of <c>a-z</c>, <c>0-9</c>, <c>_</c> or <c>-</c>.
+    /// The name is joined directly onto the data directory, so the file name alone must be safe:
+    /// no separators or dots (no traversal), lowercase only (so two names can never share one file on
+    /// a case-insensitive file system), and no Windows device names (<c>con</c>, <c>nul</c>, …).</summary>
     public static bool IsValidName(string name)
     {
         if (string.IsNullOrEmpty(name) || name.Length > 64)
             return false;
         foreach (var c in name)
         {
-            if (!(c is >= 'a' and <= 'z' or >= 'A' and <= 'Z' or >= '0' and <= '9') && c is not '_' and not '-')
+            if (c is not ((>= 'a' and <= 'z') or (>= '0' and <= '9') or '_' or '-'))
                 return false;
         }
-        return true;
+        return Array.IndexOf(ReservedDeviceNames, name) < 0;
     }
 
     #region Store files
@@ -210,8 +233,9 @@ public sealed partial class StoreService : IDisposable
         ArgumentException.ThrowIfNullOrWhiteSpace(storeName);
         if (!IsValidName(storeName))
             throw new ArgumentException(
-                $"Invalid store name '{storeName}': names must be 1-64 characters of A-Z, a-z, 0-9, '_' or '-' " +
-                "(no path separators or dots, so a store name can never traverse outside the data directory).",
+                $"Invalid store name '{storeName}': names must be 1-64 characters of a-z, 0-9, '_' or '-' and " +
+                "not a reserved device name (no path separators, dots or uppercase, so a store name can never " +
+                "traverse outside the data directory or collide with another).",
                 nameof(storeName));
 
         lock (_gate)
@@ -220,69 +244,82 @@ public sealed partial class StoreService : IDisposable
             if (!_stores.TryGetValue(storeName, out var store))
             {
                 store = new StoreRecord(storeName, Path.Combine(_dataDirectory, storeName + ".json"));
-                _stores[storeName] = store;
                 LoadStore(store);
+                _stores[storeName] = store;
             }
             return store;
         }
     }
 
+    /// <summary>
+    /// Loads a store file. Only a file that fails to <em>parse</em> is treated as corrupt (moved aside,
+    /// recovered from the backup); a file that cannot be <em>read</em> (permissions, a lock held by
+    /// another process) is left exactly where it is and the store refuses writes for this session, so
+    /// a transient error can never roll the store back to its backup or overwrite it with an empty map.
+    /// </summary>
     private void LoadStore(StoreRecord store)
     {
-        Dictionary<string, string> data;
+        Dictionary<string, string>? data;
         try
         {
             data = ReadStoreFile(store.Path);
         }
         catch (FileNotFoundException)
         {
-            // Primary file missing: either a first run or a crash between the two rename steps of a
-            // flush — fall back to the backup.
-            try
+            // Primary file missing: a first run, or a crash in the middle of a replace — use the backup.
+            data = TryReadBackup(store);
+        }
+        catch (JsonException ex)
+        {
+            var preserved = PreserveCorruptFile(store.Path);
+            RecordLoadError(store, store.Path, ex, preserved);
+            if (preserved is null)
             {
-                data = ReadStoreFile(store.BackupPath);
-            }
-            catch (FileNotFoundException)
-            {
-                return; // first run: nothing persisted yet
-            }
-            catch (Exception ex) when (ex is JsonException or IOException)
-            {
-                RecordLoadError(store, store.BackupPath, ex);
+                // Could not move the corrupt original aside: a later flush would replace it, so the
+                // store must not accept writes.
                 store.ReadOnly = true;
                 return;
             }
-        }
-        catch (Exception ex) when (ex is JsonException or IOException)
-        {
-            // Corrupt primary: preserve it verbatim under a timestamped name so it is never silently
-            // wiped, then recover from the backup when one exists.
-            var preserved = PreserveCorruptFile(store.Path);
-            RecordLoadError(store, store.Path, ex, preserved);
-            try
+            data = TryReadBackup(store);
+            if (data is null && !store.ReadOnly)
             {
-                data = ReadStoreFile(store.BackupPath);
-            }
-            catch (FileNotFoundException)
-            {
-                // No backup either: the only copy of this store's data is corrupt. Keep the store
-                // read-only — writes must not overwrite the (preserved) corrupt file and pretend
-                // everything is fine.
+                // No backup either: the only copy of this store's data is the preserved corrupt file.
                 store.ReadOnly = true;
                 if (_logger is not null)
                     Log.StoreCorruptNoBackup(_logger, store.StoreName, store.LoadError ?? "");
-                return;
-            }
-            catch (Exception ex2) when (ex2 is JsonException or IOException)
-            {
-                RecordLoadError(store, store.BackupPath, ex2);
-                store.ReadOnly = true;
-                return;
             }
         }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            RecordLoadError(store, store.Path, ex);
+            store.ReadOnly = true;
+            return;
+        }
 
+        if (data is null)
+            return;
         foreach (var kv in data)
             store.Data[kv.Key] = kv.Value;
+    }
+
+    /// <summary>Reads the <c>.bak</c> file; <c>null</c> when there is none. A backup that cannot be read
+    /// or parsed records a load error and makes the store read-only.</summary>
+    private Dictionary<string, string>? TryReadBackup(StoreRecord store)
+    {
+        try
+        {
+            return ReadStoreFile(store.BackupPath);
+        }
+        catch (FileNotFoundException)
+        {
+            return null;
+        }
+        catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
+        {
+            RecordLoadError(store, store.BackupPath, ex);
+            store.ReadOnly = true;
+            return null;
+        }
     }
 
     private static Dictionary<string, string> ReadStoreFile(string path)
@@ -298,8 +335,8 @@ public sealed partial class StoreService : IDisposable
     }
 
     /// <summary>Moves a corrupt store file aside to <c>&lt;name&gt;.json.corrupt-&lt;UtcTicks&gt;</c> and
-    /// returns the new path.</summary>
-    private static string PreserveCorruptFile(string path)
+    /// returns the new path, or <c>null</c> when it could not be moved.</summary>
+    private static string? PreserveCorruptFile(string path)
     {
         var preserved = $"{path}.corrupt-{DateTimeOffset.UtcNow.UtcTicks}";
         try
@@ -307,19 +344,21 @@ public sealed partial class StoreService : IDisposable
             File.Move(path, preserved, overwrite: false);
             return preserved;
         }
-        catch (IOException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            // Extremely unlikely collision or a locked file: leave the original untouched and let the
-            // caller's error surface the situation rather than deleting anything.
-            return path;
+            return null;
         }
     }
 
     private void RecordLoadError(StoreRecord store, string path, Exception error, string? preservedPath = null)
     {
-        var message = preservedPath is null
-            ? $"Failed to read store file '{path}': {error.Message}"
-            : $"Store file '{path}' was corrupt; the original is preserved at '{preservedPath}'. {error.Message}";
+        var message = error is JsonException
+            ? preservedPath is null
+                ? $"Store file '{path}' is corrupt and could not be moved aside; it is left untouched. {error.Message}"
+                : $"Store file '{path}' was corrupt; the original is preserved at '{preservedPath}'. {error.Message}"
+            : $"Failed to read store file '{path}': {error.Message}";
+        // A corrupt primary followed by an unreadable backup reports both.
+        message = store.LoadError is null ? message : store.LoadError + " " + message;
         store.LoadError = message;
         lock (_gate)
             _loadErrors[store.StoreName] = message;
@@ -348,94 +387,176 @@ public sealed partial class StoreService : IDisposable
         return buffer.ToArray();
     }
 
+    /// <summary>Arms the store's flush timer unless one is already pending. The timer is not pushed back
+    /// by later writes, so a steady stream of mutations still reaches disk every debounce window.</summary>
     private void ScheduleFlush(StoreRecord store)
     {
         lock (_gate)
         {
-            ObjectDisposedException.ThrowIf(_disposed, this);
-            store.EnsureTimer(_options.FlushDebounce, FlushTimerCallback);
+            if (!_disposed)
+            {
+                store.ArmTimer(_options.FlushDebounce, FlushTimerCallback);
+                return;
+            }
         }
+
+        // A mutation that raced disposal (or the exit flush): persist it now instead of losing it.
+        FlushLogged(store);
     }
 
     private void FlushTimerCallback(object? state)
     {
-        if (state is not StoreRecord store)
-            return;
-        FlushStore(store, rescheduleOnError: true);
+        var store = (StoreRecord)state!;
+        lock (_gate)
+        {
+            store.TimerFired();
+            if (_disposed)
+                return; // Dispose flushes every store itself
+        }
+
+        if (!FlushLogged(store))
+        {
+            lock (_gate)
+            {
+                if (!_disposed)
+                    store.ArmTimer(FlushRetryDelay, FlushTimerCallback);
+            }
+        }
     }
 
-    private void FlushStore(StoreRecord store, bool rescheduleOnError = false)
+    /// <summary>Flushes a store, logging (not throwing) I/O failures. Returns false when the flush failed.</summary>
+    private bool FlushLogged(StoreRecord store)
     {
         try
         {
             WriteStore(store);
+            return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             if (_logger is not null)
                 Log.FlushFailed(_logger, store.StoreName, ex);
-            if (rescheduleOnError)
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Writes the store's current content if it changed since the last successful write. Flushes of one
+    /// store are serialized (timer, <see cref="FlushNow"/> and disposal may race), and a mutation that
+    /// lands while the file is being written keeps the store dirty, so it is written by the next flush
+    /// instead of being marked clean by this one.
+    /// </summary>
+    private static void WriteStore(StoreRecord store)
+    {
+        lock (store.FlushLock)
+        {
+            byte[] bytes;
+            long version;
+            lock (store.Lock)
             {
-                lock (_gate)
-                {
-                    if (!_disposed)
-                        store.EnsureTimer(_options.FlushDebounce, FlushTimerCallback);
-                }
+                if (store.PendingBytes is not { } pending)
+                    return;
+                bytes = pending;
+                version = store.Version;
+            }
+
+            ReplaceFile(store, bytes);
+
+            lock (store.Lock)
+            {
+                if (store.Version == version)
+                    store.PendingBytes = null;
             }
         }
     }
 
     /// <summary>
-    /// Atomic store-file replace. Writes the pending bytes to a temp file in the same directory, fsyncs
-    /// it, then moves the current file to <c>.bak</c> and the temp file into place. Each move is a
-    /// single rename, and the <c>.bak</c> step means a crash between the two renames is recoverable at
-    /// load time instead of losing the store.
+    /// Atomic store-file replace: write a private temp file in the same directory and fsync it, then
+    /// swap it in with <see cref="File.Replace(string, string, string?, bool)"/>, which keeps the previous
+    /// file as <c>.bak</c> (on Unix: hard-link the old file to <c>.bak</c>, then one <c>rename(2)</c>
+    /// over it, so the store file always exists). The first write is a plain move. On Unix the directory
+    /// is fsynced afterwards so the rename itself survives a power loss.
     /// </summary>
-    private static void WriteStore(StoreRecord store)
+    private static void ReplaceFile(StoreRecord store, byte[] bytes)
     {
-        byte[] bytes;
-        lock (store.Lock)
-        {
-            if (!store.Dirty || store.PendingBytes is null)
-                return;
-            bytes = store.PendingBytes;
-        }
-
         var tempPath = store.Path + ".tmp";
         try
         {
-            using (var stream = new FileStream(tempPath, FileMode.Create, FileAccess.Write, FileShare.None))
+            File.Delete(tempPath); // a leftover from a crash keeps its old permissions; start fresh
+            using (var stream = new FileStream(tempPath, PrivateCreateOptions()))
             {
                 stream.Write(bytes);
-                // Fsync before renaming so a power loss cannot leave the renamed file with empty or
-                // partial content.
+                // Fsync before the swap so a power loss cannot leave the store file empty or partial.
                 stream.Flush(flushToDisk: true);
             }
 
             if (File.Exists(store.Path))
-                File.Move(store.Path, store.BackupPath, overwrite: true);
-            File.Move(tempPath, store.Path, overwrite: false);
+                File.Replace(tempPath, store.Path, store.BackupPath, ignoreMetadataErrors: true);
+            else
+                File.Move(tempPath, store.Path);
 
-            lock (store.Lock)
-            {
-                store.PendingBytes = null;
-                store.Dirty = false;
-            }
+            SyncDirectory(Path.GetDirectoryName(store.Path)!);
         }
         catch
         {
-            // Mark dirty again (with the still-current in-memory content) so a later flush retries, and
-            // do not leave the temp file accumulating.
             try { File.Delete(tempPath); }
-            catch (IOException) { }
-            lock (store.Lock)
-            {
-                store.PendingBytes = Serialize(store.Data);
-                store.Dirty = true;
-            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
             throw;
         }
     }
+
+    private static FileStreamOptions PrivateCreateOptions()
+    {
+        var options = new FileStreamOptions
+        {
+            Mode = FileMode.CreateNew,
+            Access = FileAccess.Write,
+            Share = FileShare.None,
+        };
+        if (!OperatingSystem.IsWindows())
+            options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+        return options;
+    }
+
+    private static void CreatePrivateDirectory(string path)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            // %LOCALAPPDATA% is already private to the user through its inherited ACL.
+            Directory.CreateDirectory(path);
+            return;
+        }
+
+        const UnixFileMode ownerOnly = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
+        Directory.CreateDirectory(path, ownerOnly);
+        File.SetUnixFileMode(path, ownerOnly); // tighten a directory that already existed
+    }
+
+    /// <summary>fsync(2) on the directory so a completed rename is durable (POSIX only persists a
+    /// rename once its directory is synced). Best effort: a failure here never fails the flush, because
+    /// the data itself is already safely on disk under one of the two names.</summary>
+    private static void SyncDirectory(string directory)
+    {
+        if (OperatingSystem.IsWindows())
+            return;
+        var fd = Open(Encoding.UTF8.GetBytes(directory + "\0"), 0 /* O_RDONLY */);
+        if (fd < 0)
+            return;
+        _ = Fsync(fd);
+        _ = Close(fd);
+    }
+
+    [DllImport("libc", EntryPoint = "open")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    private static extern int Open(byte[] path, int flags);
+
+    [DllImport("libc", EntryPoint = "fsync")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    private static extern int Fsync(int fd);
+
+    [DllImport("libc", EntryPoint = "close")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    private static extern int Close(int fd);
 
     #endregion
 
@@ -444,8 +565,8 @@ public sealed partial class StoreService : IDisposable
         if (store.ReadOnly)
             throw new InvalidOperationException(
                 $"Store '{store.StoreName}' could not be loaded from disk ({store.LoadError}) and refuses " +
-                "writes so the preserved corrupt file is never silently overwritten. Delete or repair the " +
-                "file and restart the app to use this store again.");
+                "writes so the file on disk is never silently overwritten. Repair or remove the file and " +
+                "restart the app to use this store again.");
     }
 
     private static partial class Log
@@ -469,16 +590,20 @@ public sealed partial class StoreService : IDisposable
     {
         try
         {
-            using var _ = JsonDocument.Parse(valueJson);
+            using var _ = JsonDocument.Parse(valueJson, new JsonDocumentOptions { MaxDepth = MaxValueDepth });
         }
         catch (JsonException ex)
         {
-            throw new ArgumentException("Store values must be valid JSON.", ex);
+            throw new ArgumentException($"Store values must be valid JSON nested at most {MaxValueDepth} levels deep.", ex);
         }
     }
 
+    private void OnProcessExit(object? sender, EventArgs e) => Dispose();
+
+    /// <summary>Stops the flush timers and writes every store with pending changes.</summary>
     public void Dispose()
     {
+        AppDomain.CurrentDomain.ProcessExit -= OnProcessExit;
         StoreRecord[] stores;
         lock (_gate)
         {
@@ -486,48 +611,59 @@ public sealed partial class StoreService : IDisposable
                 return;
             _disposed = true;
             stores = [.. _stores.Values];
+            foreach (var store in stores)
+                store.StopTimer();
         }
 
         foreach (var store in stores)
-        {
-            store.Dispose();
-            try
-            {
-                WriteStore(store);
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                if (_logger is not null)
-                    Log.FlushFailed(_logger, store.StoreName, ex);
-            }
-        }
+            FlushLogged(store);
     }
 
-    /// <summary>One named store: in-memory map plus its persistence state. All mutations happen under
-    /// <see cref="Lock"/>, so concurrent windows and the timer thread serialize cleanly.</summary>
-    private sealed class StoreRecord(string storeName, string path) : IDisposable
+    /// <summary>One named store: in-memory map plus its persistence state. Data mutations happen under
+    /// <see cref="Lock"/>, file writes under <see cref="FlushLock"/>, and the timer is driven under the
+    /// service gate.</summary>
+    private sealed class StoreRecord(string storeName, string path)
     {
         public readonly string StoreName = storeName;
         public readonly string Path = path;
         public readonly string BackupPath = path + ".bak";
         public readonly object Lock = new();
+        public readonly object FlushLock = new();
         public readonly Dictionary<string, string> Data = new(StringComparer.Ordinal);
-        public bool Dirty;
+
+        /// <summary>Serialized content not yet on disk, or null when the file is up to date.</summary>
         public byte[]? PendingBytes;
+
+        /// <summary>Bumped on every mutation so a flush only marks the version it wrote as clean.</summary>
+        public long Version;
+
         public bool ReadOnly;
         public string? LoadError;
-        private System.Threading.Timer? _timer;
+        private Timer? _timer;
+        private bool _timerArmed;
 
-        public void EnsureTimer(TimeSpan debounce, TimerCallback callback)
+        public void MarkDirty(byte[] bytes)
         {
-            _timer?.Dispose();
-            _timer = new System.Threading.Timer(callback, this, debounce, Timeout.InfiniteTimeSpan);
+            PendingBytes = bytes;
+            Version++;
         }
 
-        public void Dispose()
+        public void ArmTimer(TimeSpan dueTime, TimerCallback callback)
+        {
+            if (_timerArmed)
+                return;
+            _timerArmed = true;
+            _timer ??= new Timer(callback, this, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+            _timer.Change(dueTime, Timeout.InfiniteTimeSpan);
+        }
+
+        public void TimerFired() => _timerArmed = false;
+
+        public void StopTimer()
         {
             _timer?.Dispose();
             _timer = null;
+            _timerArmed = false;
         }
     }
 }

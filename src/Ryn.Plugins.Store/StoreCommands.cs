@@ -11,6 +11,8 @@ namespace Ryn.Plugins.Store;
 /// </summary>
 public sealed class StoreCommands
 {
+    private static readonly JsonElement Null = JsonElement.Parse("null");
+
     private readonly StoreService _store;
     private readonly StoreOptions _options;
 
@@ -22,23 +24,18 @@ public sealed class StoreCommands
         _options = options;
     }
 
-    /// <summary>Reads a value. Throws when the key does not exist — check with <c>store.has</c> first.</summary>
+    /// <summary>Reads a value, or <c>null</c> when the key does not exist (like <c>localStorage.getItem</c>);
+    /// <c>store.has</c> tells a stored <c>null</c> from a missing key.</summary>
     [RynCommand("store.get")]
     public JsonElement Get(string key, string? store = null)
     {
-        var name = ResolveStoreName(store);
-        var value = _store.Get(name, key)
-            ?? throw new KeyNotFoundException($"Key '{key}' does not exist in store '{name}'.");
-        return JsonElement.Parse(value);
+        var value = _store.Get(ResolveStoreName(store), key);
+        return value is null ? Null : JsonElement.Parse(value);
     }
 
     [RynCommand("store.set")]
-    public void Set(string key, JsonElement value, string? store = null)
-    {
-        if (value.ValueKind is JsonValueKind.Undefined)
-            throw new ArgumentException("The 'value' argument is required.");
+    public void Set(string key, JsonElement value, string? store = null) =>
         _store.Set(ResolveStoreName(store), key, value.GetRawText());
-    }
 
     /// <summary>Deletes a key. Returns whether it existed.</summary>
     [RynCommand("store.delete")]

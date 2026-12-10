@@ -6,7 +6,7 @@ using Ryn.Core;
 namespace Ryn.Plugins.Store;
 
 /// <summary>
-/// Forwards store mutations to every page as the <c>store.change</c> event:
+/// Forwards store mutations to the main window's page as the <c>store.change</c> event:
 /// <c>window.__ryn.on('store.change', change =&gt; ...)</c> where the payload is
 /// <c>{ "store": "&lt;name&gt;", "key": "&lt;key&gt; | null", "value": &lt;json&gt; | null }</c>
 /// (<c>key</c>/<c>value</c> are null on delete/clear).
@@ -20,12 +20,24 @@ public sealed class StorePlugin(IServiceProvider services) : IRynPlugin
     public ValueTask InitializeAsync(CancellationToken cancellationToken = default)
     {
         var store = _services.GetRequiredService<StoreService>();
-        store.Changed += change =>
-        {
-            var webView = _services.GetService<IRynWebView>();
-            webView?.EmitEvent("store.change", BuildChangePayload(change));
-        };
+        var webView = _services.GetService<IRynWebView>();
+        if (webView is not null)
+            store.Changed += change => Emit(webView, change);
         return ValueTask.CompletedTask;
+    }
+
+    private static void Emit(IRynWebView webView, StoreChange change)
+    {
+        try
+        {
+            webView.EmitEvent("store.change", BuildChangePayload(change));
+        }
+        catch (InvalidOperationException)
+        {
+            // No page to notify: host code wrote before the webview exists or after it was torn down
+            // (ObjectDisposedException is an InvalidOperationException). The write itself has already
+            // succeeded, so it must not surface as a failure of StoreService.Set.
+        }
     }
 
     private static string BuildChangePayload(StoreChange change)

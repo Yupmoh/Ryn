@@ -1,14 +1,20 @@
+using System.Globalization;
+using System.Reflection;
 using System.Text.Json;
 using FluentAssertions;
+using Microsoft.Extensions.DependencyInjection;
+using NSubstitute;
+using Ryn.Core;
 using Ryn.Plugins.Store;
 using Xunit;
 
 namespace Ryn.Plugins.Tests;
 
 /// <summary>
-/// Store plugin acceptance: crash-safe atomic writes (temp + fsync + rename with .bak recovery),
-/// corrupt-file preservation and error surfacing, strict name validation (no path traversal),
-/// size limits, debounced flushes, thread safety, and the change event.
+/// Store plugin acceptance: crash-safe atomic writes (temp + fsync + replace with .bak recovery),
+/// corrupt-file preservation and error surfacing, strict name validation (no path traversal or
+/// case/device-name collisions), size limits, debounced flushes that neither lose racing writes nor
+/// starve, private file permissions, the default data directory, and the change event.
 /// </summary>
 public sealed class StorePersistenceTests : IDisposable
 {
@@ -38,7 +44,7 @@ public sealed class StorePersistenceTests : IDisposable
             MaxValueBytes = maxValueBytes,
             FlushDebounce = TimeSpan.FromMilliseconds(debounceMs),
         };
-        var service = new StoreService(options, dataDirectory: dir ?? _dir);
+        var service = new StoreService(options);
         _services.Add(service);
         return service;
     }
@@ -52,6 +58,12 @@ public sealed class StorePersistenceTests : IDisposable
     [InlineData("")]
     [InlineData("has space")]
     [InlineData("é")]
+    [InlineData("Store_2")]   // uppercase: would share a file with "store_2" on case-insensitive disks
+    [InlineData("Default")]
+    [InlineData("con")]       // Windows device names open the device, not a file
+    [InlineData("nul")]
+    [InlineData("lpt1")]
+    [InlineData("com9")]
     public void Set_RejectsStoreNamesThatCouldTraverse(string name)
     {
         var service = NewService();
@@ -71,7 +83,8 @@ public sealed class StorePersistenceTests : IDisposable
     [Theory]
     [InlineData("default")]
     [InlineData("my-store")]
-    [InlineData("Store_2")]
+    [InlineData("store_2")]
+    [InlineData("console")]
     public void ValidStoreNames_AreAccepted(string name)
     {
         StoreService.IsValidName(name).Should().BeTrue();
@@ -286,6 +299,252 @@ public sealed class StorePersistenceTests : IDisposable
         service.Keys("default").Should().HaveCount(200);
         var doc = JsonDocument.Parse(Read(Path.Combine(_dir, "default.json")));
         doc.RootElement.GetProperty("w3-k49").GetInt32().Should().Be(49);
+    }
+
+    [Fact]
+    public void AWriteLandingDuringAFlush_IsNotMarkedSaved()
+    {
+        // Each round starts a flush of a 2 MiB store and lands a write at a growing offset into it,
+        // sweeping the in-flight window: a flush must never mark a write it did not include as saved,
+        // so the next flush still has to persist it.
+        var service = NewService(debounceMs: 60_000);
+        var path = Path.Combine(_dir, "default.json");
+        string[] padding = ["\"" + new string('x', 2 * 1024 * 1024) + "\"", "\"" + new string('y', 2 * 1024 * 1024) + "\""];
+        for (var round = 0; round < 40; round++)
+        {
+            service.Set("default", "padding", padding[round % 2]);
+            var flusher = new Thread(() => service.FlushNow("default"));
+            flusher.Start();
+            var offset = System.Diagnostics.Stopwatch.StartNew();
+            while (offset.Elapsed < TimeSpan.FromMilliseconds(round * 0.2))
+                Thread.SpinWait(100);
+            service.Set("default", "late", round.ToString(CultureInfo.InvariantCulture));
+            flusher.Join();
+
+            service.FlushNow("default");
+            using var saved = JsonDocument.Parse(File.ReadAllBytes(path));
+            saved.RootElement.GetProperty("late").GetInt32().Should().Be(round, "round {0}", round);
+        }
+    }
+
+    [Fact]
+    public async Task ConcurrentFlushes_AreSerialized_AndReportFailures()
+    {
+        // Timer, store.flush and disposal can flush one store at the same time; they must take turns
+        // on the temp file instead of failing each other (a failure is thrown, never swallowed).
+        var service = NewService(debounceMs: 60_000);
+        var flushes = Enumerable.Range(0, 8).Select(i => Task.Run(() =>
+        {
+            service.Set("default", "k" + i.ToString(CultureInfo.InvariantCulture), "\"" + new string('x', 256 * 1024) + "\"");
+            service.FlushNow("default");
+        })).ToArray();
+        await Task.WhenAll(flushes);
+
+        using var saved = JsonDocument.Parse(await File.ReadAllBytesAsync(Path.Combine(_dir, "default.json")));
+        saved.RootElement.EnumerateObject().Should().HaveCount(8);
+    }
+
+    [Fact]
+    public void ContinuousWrites_StillReachDiskEveryDebounceWindow()
+    {
+        // A write every 20 ms with a 100 ms window: later writes must not keep pushing the flush back.
+        var service = NewService(debounceMs: 100);
+        var path = Path.Combine(_dir, "default.json");
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var tick = 0;
+        while (!File.Exists(path) && watch.Elapsed < TimeSpan.FromSeconds(3))
+        {
+            service.Set("default", "tick", (tick++).ToString(CultureInfo.InvariantCulture));
+            Thread.Sleep(20);
+        }
+
+        File.Exists(path).Should().BeTrue("a flush must land while the writes keep coming");
+    }
+
+    [Fact]
+    public void Clear_PersistsAnEmptyStore_AndTheDataStaysCleared()
+    {
+        var service = NewService();
+        service.Set("default", "a", "1");
+        service.FlushNow("default");
+        service.Set("default", "b", "2");
+        service.FlushNow("default"); // the .bak now holds {"a":1}
+        service.Clear("default");
+        service.Dispose();
+        _services.Remove(service);
+
+        Read(Path.Combine(_dir, "default.json")).Should().Be("{}");
+        var reloaded = NewService();
+        reloaded.Keys("default").Should().BeEmpty();
+        reloaded.LoadErrors.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void MaxValueBytes_CountsUtf8Bytes()
+    {
+        var service = NewService(maxValueBytes: 10);
+        var act = () => service.Set("default", "k", "\"ééééé\""); // 7 chars, 12 UTF-8 bytes
+        act.Should().Throw<InvalidOperationException>().WithMessage("*12 bytes*MaxValueBytes*");
+        service.Set("default", "k", "\"éééé\""); // exactly 10 bytes
+    }
+
+    [Fact]
+    public void OverlyDeepValues_AreRejected_SoTheStoreFileAlwaysReloads()
+    {
+        var service = NewService();
+        var tooDeep = new string('[', 64) + new string(']', 64);
+        var act = () => service.Set("default", "deep", tooDeep);
+        act.Should().Throw<ArgumentException>().WithMessage("*63 levels*");
+
+        var deepest = new string('[', 63) + new string(']', 63);
+        service.Set("default", "deep", deepest);
+        service.Dispose();
+        _services.Remove(service);
+
+        var reloaded = NewService();
+        reloaded.Get("default", "deep").Should().Be(deepest);
+        reloaded.LoadErrors.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void DataDirectoryAndStoreFiles_ArePrivateToTheUser()
+    {
+        if (OperatingSystem.IsWindows())
+            return; // %LOCALAPPDATA% ACLs already keep other users out
+
+        const UnixFileMode ownerRw = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+        var dir = Path.Combine(_dir, "private");
+        Directory.CreateDirectory(dir);
+        File.SetUnixFileMode(dir, ownerRw | UnixFileMode.UserExecute | UnixFileMode.GroupRead
+            | UnixFileMode.GroupExecute | UnixFileMode.OtherRead | UnixFileMode.OtherExecute); // a pre-existing 0755 dir
+
+        var service = NewService(dir: dir);
+        service.Set("default", "token", "\"secret\"");
+        service.FlushNow("default");
+        service.Set("default", "token", "\"rotated\"");
+        service.FlushNow("default");
+
+        File.GetUnixFileMode(dir).Should().Be(ownerRw | UnixFileMode.UserExecute);
+        File.GetUnixFileMode(Path.Combine(dir, "default.json")).Should().Be(ownerRw);
+        File.GetUnixFileMode(Path.Combine(dir, "default.json.bak")).Should().Be(ownerRw);
+    }
+
+    [Fact]
+    public void CorruptFile_ThatCannotBeMovedAside_IsLeftUntouched_AndTheStoreRefusesWrites()
+    {
+        if (OperatingSystem.IsWindows() || Environment.UserName == "root")
+            return; // relies on a read-only directory blocking rename(2)
+
+        var dir = Path.Combine(_dir, "locked");
+        Directory.CreateDirectory(dir);
+        File.WriteAllText(Path.Combine(dir, "notes.json"), "{ broken");
+        File.WriteAllText(Path.Combine(dir, "notes.json.bak"), """{"title":"old"}""");
+        var service = NewService(dir: dir);
+        File.SetUnixFileMode(dir, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+        try
+        {
+            service.Has("notes", "title"); // touch the store: loads lazily
+
+            service.LoadErrors["notes"].Should().Contain("could not be moved aside");
+            var act = () => service.Set("notes", "title", "\"new\"");
+            act.Should().Throw<InvalidOperationException>();
+        }
+        finally
+        {
+            File.SetUnixFileMode(dir, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+        service.Dispose();
+        _services.Remove(service);
+        Read(Path.Combine(dir, "notes.json")).Should().Be("{ broken");
+    }
+
+    [Fact]
+    public void UnreadableStoreFile_IsLeftUntouched_AndTheStoreRefusesWrites()
+    {
+        if (OperatingSystem.IsWindows() || Environment.UserName == "root")
+            return; // relies on file permissions blocking the read
+
+        var dir = Path.Combine(_dir, "unreadable");
+        Directory.CreateDirectory(dir);
+        var file = Path.Combine(dir, "prefs.json");
+        File.WriteAllText(file, """{"theme":"dark"}""");
+        File.WriteAllText(file + ".bak", """{"theme":"light"}""");
+        File.SetUnixFileMode(file, UnixFileMode.None);
+        try
+        {
+            var service = NewService(dir: dir);
+            // Not "corrupt": nothing is moved aside, the older backup is not served, and no write can
+            // replace the file this session.
+            service.Has("prefs", "theme").Should().BeFalse();
+            service.LoadErrors.Should().ContainKey("prefs");
+            var act = () => service.Set("prefs", "theme", "\"blue\"");
+            act.Should().Throw<InvalidOperationException>();
+            service.Dispose();
+            _services.Remove(service);
+        }
+        finally
+        {
+            File.SetUnixFileMode(file, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        }
+        Read(file).Should().Be("""{"theme":"dark"}""");
+        Directory.GetFiles(dir, "prefs.json.corrupt-*").Should().BeEmpty();
+    }
+
+    [Fact]
+    public void GetCommand_ReturnsNullForAMissingKey()
+    {
+        var service = NewService();
+        var commands = new StoreCommands(service, new StoreOptions());
+
+        commands.Get("missing").ValueKind.Should().Be(JsonValueKind.Null);
+        service.Set("default", "k", """{"a":1}""");
+        commands.Get("k").GetProperty("a").GetInt32().Should().Be(1);
+    }
+
+    [Fact]
+    public void DefaultDirectory_UsesTheApplicationIdOnlyWhenTheAppSetsOne()
+    {
+        // Apps left on the framework's default ApplicationId must not share one store directory.
+        var paths = Substitute.For<IRynPaths>();
+        paths.LocalAppData.Returns(_dir);
+        var entry = Assembly.GetEntryAssembly()?.GetName().Name ?? "app";
+
+        using (var unset = BuildProvider(new RynOptions(), paths))
+            unset.GetRequiredService<StoreService>().DataDirectory.Should().Be(Path.Combine(_dir, "Ryn", entry, "store"));
+
+        using (var set = BuildProvider(new RynOptions { ApplicationId = "com.example.notes" }, paths))
+            set.GetRequiredService<StoreService>().DataDirectory.Should().Be(Path.Combine(_dir, "Ryn", "com.example.notes", "store"));
+
+        static ServiceProvider BuildProvider(RynOptions options, IRynPaths paths)
+        {
+            var services = new ServiceCollection();
+            services.AddSingleton(options);
+            services.AddSingleton(paths);
+            services.AddRynStore();
+            return services.BuildServiceProvider();
+        }
+    }
+
+    [Fact]
+    public async Task ChangeEvent_ReachesThePage_AndAMissingPageDoesNotFailTheWrite()
+    {
+        var webView = Substitute.For<IRynWebView>();
+        var services = new ServiceCollection();
+        services.AddSingleton(webView);
+        services.AddRynStore(o => o.DataDirectory = _dir);
+        using var provider = services.BuildServiceProvider();
+        await provider.GetRequiredService<StorePlugin>().InitializeAsync();
+        var store = provider.GetRequiredService<StoreService>();
+
+        store.Set("default", "k", "1");
+        webView.Received(1).EmitEvent("store.change", """{"store":"default","key":"k","value":1}""");
+
+        // Host code writing before the webview exists (or after it is gone) must still succeed.
+        webView.When(w => w.EmitEvent(Arg.Any<string>(), Arg.Any<string>()))
+            .Do(_ => throw new InvalidOperationException("The webview is not available yet."));
+        var act = () => store.Set("default", "k", "2");
+        act.Should().NotThrow();
+        store.Get("default", "k").Should().Be("2");
     }
 
     private static string Read(string path) => File.ReadAllText(path);
