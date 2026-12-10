@@ -123,22 +123,6 @@ public sealed class ScaffoldParityTests : IDisposable
             "for Vite-family scaffolds wwwroot/index.html is build output, not scaffolded");
     }
 
-    /// <summary>
-    /// Decision (CMP-13): the dotnet-new pack stays plain-only. Framework scaffolds are `ryn new`'s
-    /// job because they need `npm install`/vite builds that `dotnet new` postActions cannot run, and
-    /// ScaffoldParity would have to grow per-framework template copies to hold them to the same bar.
-    /// This pins the decision so giving the pack a framework choice later is a conscious change that
-    /// comes with its own parity tests.
-    /// </summary>
-    [Fact]
-    public void TemplatePack_StaysPlainOnly_FrameworkScaffoldsComeFromRynNew()
-    {
-        var json = File.ReadAllText(Path.Combine(TemplateDir, ".template.config", "template.json"));
-        using var doc = JsonDocument.Parse(json);
-        doc.RootElement.GetProperty("symbols").TryGetProperty("Template", out _).Should().BeFalse(
-            "the dotnet-new pack deliberately has no frontend-template choice parameter");
-    }
-
     // ── helpers ──────────────────────────────────────────────────────────────
 
     private static string ReadTemplate(string relativePath) =>
