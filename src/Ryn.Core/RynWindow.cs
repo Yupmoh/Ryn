@@ -696,6 +696,18 @@ public sealed unsafe class RynWindow : IRynWindow, IDisposable
     }
 
     /// <summary>
+    /// Reloads the window's page in place, re-running the current navigation (scheme handler, local
+    /// server, or dev-server URL) so freshly-written content is picked up. Used only by the dev-only
+    /// reload channel (see <see cref="Internal.DevReloadListener"/>); not part of the public API.
+    /// Must run on the UI thread (posted via <see cref="Internal.NativeAppHost.RunOnUi"/>).
+    /// </summary>
+    internal void ReloadContent()
+    {
+        if (_disposed || _webview == null) return;
+        Saucer.saucer_webview_reload(_webview);
+    }
+
+    /// <summary>
     /// Posted to run after a window has been realized: re-fits the webview to fill the window's content view,
     /// makes a newly opened window key, and — on macOS — foregrounds the app. A webview created while the event
     /// loop is already running (a secondary window opened via OpenWindow) is added before the content view is at

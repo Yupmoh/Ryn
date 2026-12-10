@@ -126,6 +126,10 @@ public sealed partial class RynApplication : IAsyncDisposable
         UnhandledExceptionEventHandler? domainHandler = null;
         EventHandler<UnobservedTaskExceptionEventArgs>? taskHandler = null;
 
+        // Declared outside the try so finally (below) can dispose it — locals declared inside the
+        // try block are not visible to the finally handler.
+        DevReloadListener? devReloadListener = null;
+
         try
         {
             var options = _services.GetRequiredService<RynOptions>();
@@ -197,6 +201,12 @@ public sealed partial class RynApplication : IAsyncDisposable
                     RaiseDeepLink(deepLink);
             }
 
+            // Dev-only reload channel (CMP-07): `ryn dev` reaches the running app over loopback to
+            // reload the page in place on a wwwroot change. TryStart returns null unless this process
+            // was launched with the dev handshake variables AND this is a debug build, so shipped
+            devReloadListener = DevReloadListener.TryStart(
+                () => host.RunOnUi(() => host.MainWindow?.ReloadContent()),
+                _logger);
             Log.Running(_logger);
 
             // Publish the live instance so the native deep-link path can deliver inbound URLs to it. Marked
@@ -226,6 +236,7 @@ public sealed partial class RynApplication : IAsyncDisposable
             Console.CancelKeyPress -= cancelHandler;
             if (domainHandler is not null) AppDomain.CurrentDomain.UnhandledException -= domainHandler;
             if (taskHandler is not null) TaskScheduler.UnobservedTaskException -= taskHandler;
+            devReloadListener?.Dispose();
         }
 
         return ValueTask.CompletedTask;

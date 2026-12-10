@@ -1,6 +1,9 @@
 using System.Diagnostics;
+using System.Net;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
 
 namespace Ryn.Cli.Commands;
 
@@ -12,13 +15,19 @@ internal static class DevCommand
     private const int ViteDevPort = 5173;
     private static readonly Uri ViteDevUrl = new($"http://{ViteDevHost}:{ViteDevPort}/");
 
+    // Must match Ryn.Core's DevReload constants (the assemblies do not share an internals surface): the
+    // handshake the CLI writes into the child process so its dev-only reload listener can be reached.
+    private const string ReloadPortVariable = "RYN_DEV_RELOAD_PORT";
+    private const string ReloadTokenVariable = "RYN_DEV_RELOAD_TOKEN";
+    private const string DevUrlVariable = "RYN_DEV_URL";
+
     // How long the file watchers wait for quiescence before acting. A trailing-edge debounce: every
     // file event pushes the rebuild/sync this far into the future, so the action runs once, after the
     // last change in a burst — never dropping the change that arrives mid-window (see CLI-12).
     private static readonly TimeSpan DebounceQuiet = TimeSpan.FromMilliseconds(300);
 
     private static Process? _appProcess;
-    private static Process? _viteProcess;
+    private static Process? _devServerProcess;
     private static readonly object _lock = new();
     private static string _dotnet = "dotnet";
     private static bool _viteMode;
@@ -31,6 +40,22 @@ internal static class DevCommand
     // Set when teardown has started (Ctrl+C, SIGTERM/SIGHUP, or ProcessExit) so debounce timers that
     // fire during shutdown become no-ops instead of relaunching a process we are trying to kill.
     private static volatile bool _shuttingDown;
+
+    // The resolved build output directory (queried from MSBuild once per session, so a net11.0 app is
+    // launched from its real bin/Debug/net11.0 rather than a hardcoded net10.0 guess). Empty until the
+    // initial build resolves it.
+    private static string _outputDir = string.Empty;
+
+    // The in-place reload channel: a per-run random token plus a loopback port the child app listens
+    // on. _reloadToken is null when the channel is unavailable (port pick failed), and frontend changes
+    // then fall back to the old restart-the-app behavior.
+    private static string? _reloadToken;
+
+    private static int _reloadPort;
+
+    // The URL the webview should load when ryn dev started a configured frontend dev server
+    // (devCommand/devUrl in ryn.json); null in static wwwroot and Vite (--vite) modes.
+    private static Uri? _devServerUrl;
 
     internal static int Execute(ReadOnlySpan<string> args)
     {
@@ -57,6 +82,26 @@ internal static class DevCommand
         // webview points at the Vite dev server instead of static wwwroot files.
         _viteMode = HasFlag(args, "--vite") || IsViteProject(frontendDir);
 
+        // A configured frontend dev server (ryn.json `dev` section) is the non-Vite flavor of the same
+        // workflow: `ryn dev` starts the command, waits for devUrl, and points the webview at it.
+        DevServerSettings? devServer = null;
+        if (!_viteMode)
+        {
+            var rynJsonPath = Path.Combine(projectDir, "ryn.json");
+            if (File.Exists(rynJsonPath))
+            {
+                try
+                {
+                    devServer = DevSettingsParser.Parse(File.ReadAllText(rynJsonPath), message =>
+                        Console.Error.WriteLine($"  {message}"));
+                }
+                catch (IOException)
+                {
+                    // Unreadable ryn.json: run without a dev server, like an absent one.
+                }
+            }
+        }
+
         Console.WriteLine($"Ryn dev mode — {projectName}");
         Console.WriteLine();
 
@@ -67,9 +112,20 @@ internal static class DevCommand
             return 1;
         }
 
-        // Start the Vite dev server before launching the app so the webview has something to load.
+        _outputDir = ResolveOutputDir(projectDir);
+
+        // Start the frontend dev server before launching the app so the webview has something to load.
         if (_viteMode)
             StartVite(frontendDir);
+        else if (devServer is not null)
+        {
+            _devServerUrl = devServer.Url;
+            StartConfiguredDevServer(projectDir, devServer);
+        }
+
+        // Reserve the in-place reload channel before the app launches: the child gets the port and a
+        // per-run token via environment variables and binds a loopback-only listener (dev builds only).
+        SetupReloadChannel();
 
         // Launch app
         LaunchApp(projectDir, projectName);
@@ -102,10 +158,10 @@ internal static class DevCommand
             frontendWatcher.Deleted += (_, e) => OnFrontendChanged(projectDir, projectName, e.FullPath);
             frontendWatcher.Renamed += (_, e) => OnFrontendChanged(projectDir, projectName, e.FullPath);
             frontendWatcher.EnableRaisingEvents = true;
-            Console.WriteLine("Watching wwwroot/ for frontend changes (no rebuild)");
+            Console.WriteLine("Watching wwwroot/ for frontend changes (in-place page reload)");
         }
 
-        // Tear the child app and Vite server down on every exit path, not just Ctrl+C: a closed
+        // Tear the child app and dev server down on every exit path, not just Ctrl+C: a closed
         // terminal (SIGHUP) or `kill` (SIGTERM) would otherwise orphan the launched app (CLI-19).
         using var exitEvent = new ManualResetEventSlim(false);
 
@@ -114,7 +170,7 @@ internal static class DevCommand
             _shuttingDown = true;
             Console.WriteLine($"\n{reason} — shutting down...");
             KillApp();
-            KillVite();
+            KillDevServer();
             exitEvent.Set();
         }
 
@@ -133,7 +189,7 @@ internal static class DevCommand
             {
                 _shuttingDown = true;
                 KillApp();
-                KillVite();
+                KillDevServer();
             }
         };
 
@@ -173,7 +229,7 @@ internal static class DevCommand
             // Belt-and-suspenders: ensure nothing is left running even if we exited the wait for an
             // unexpected reason without going through Shutdown().
             KillApp();
-            KillVite();
+            KillDevServer();
         }
 
         return 0;
@@ -245,6 +301,121 @@ internal static class DevCommand
     }
 
     /// <summary>
+    /// Resolves the real build output directory (e.g. <c>bin/Debug/net11.0</c> for a net11.0 app) by
+    /// asking MSBuild for the evaluated <c>OutputPath</c>, mirroring how the bundle command resolves
+    /// <c>PublishDir</c>. Falls back to the legacy <c>bin/Debug/net10.0</c> guess if the query fails.
+    /// </summary>
+    private static string ResolveOutputDir(string projectDir)
+    {
+        var queried = MsBuildQuery.QueryProperty(_dotnet, projectDir, "build --nologo -v q", "OutputPath");
+        if (queried is not null)
+        {
+            var resolved = Path.IsPathRooted(queried) ? queried : Path.Combine(projectDir, queried);
+            resolved = Path.TrimEndingDirectorySeparator(resolved);
+            if (Directory.Exists(resolved))
+                return resolved;
+        }
+
+        return Path.Combine(projectDir, "bin", "Debug", "net10.0");
+    }
+
+    /// <summary>
+    /// Reserves the in-place reload channel: a free loopback port plus a per-run random token, handed
+    /// to the child app through environment variables when it launches. If no port can be reserved the
+    /// channel stays disabled and frontend changes restart the app (the pre-channel behavior).
+    /// </summary>
+    private static void SetupReloadChannel()
+    {
+        _reloadPort = FindFreeLoopbackPort();
+        if (_reloadPort == 0)
+        {
+            Console.Error.WriteLine("  Could not reserve a loopback port for the in-place reload channel; frontend changes will restart the app instead.");
+            return;
+        }
+
+        Span<byte> tokenBytes = stackalloc byte[16];
+        RandomNumberGenerator.Fill(tokenBytes);
+        _reloadToken = Convert.ToHexString(tokenBytes);
+        Console.WriteLine($"  In-place reload channel ready on 127.0.0.1:{_reloadPort}");
+    }
+
+    private static int FindFreeLoopbackPort()
+    {
+        try
+        {
+            using var listener = new TcpListener(IPAddress.Loopback, 0);
+            listener.Start();
+            return ((IPEndPoint)listener.LocalEndpoint).Port;
+        }
+        catch (Exception ex) when (ex is SocketException or ObjectDisposedException)
+        {
+            return 0;
+        }
+    }
+
+    /// <summary>
+    /// Asks the running app (over the dev reload channel) to reload its page in place. Returns false
+    /// when the channel is disabled or the app did not accept the request, so the caller can fall back
+    /// to restarting the app.
+    /// </summary>
+    /// <summary>
+    /// The reload handshake itself (internal for tests): connect to the app's dev reload listener,
+    /// present the per-run token, and return true when the app accepted the request.
+    /// </summary>
+    internal static bool SendReload(string token, int port)
+    {
+        try
+        {
+            using var client = new TcpClient();
+            var connect = client.ConnectAsync(IPAddress.Loopback, port);
+            if (!connect.Wait(TimeSpan.FromSeconds(2)) || !client.Connected)
+                return false;
+
+            using var stream = client.GetStream();
+            client.SendTimeout = 2000;
+            client.ReceiveTimeout = 2000;
+
+            stream.Write(Encoding.ASCII.GetBytes(token + "\n"));
+
+            // Read the single-line reply ("OK" or "DENIED"); anything else/timeout counts as failure.
+            var buffer = new byte[16];
+            var length = 0;
+            while (length < buffer.Length)
+            {
+                var read = stream.Read(buffer, length, buffer.Length - length);
+                if (read == 0)
+                    return false;
+
+                length += read;
+                var newline = Array.IndexOf(buffer, (byte)'\n', 0, length);
+                if (newline >= 0)
+                    return Encoding.ASCII.GetString(buffer, 0, newline) == "OK";
+            }
+
+            return false;
+        }
+        catch (Exception ex) when (ex is SocketException or IOException or ObjectDisposedException or AggregateException)
+        {
+            return false;
+        }
+    }
+
+    private static bool SendReload()
+    {
+        string token;
+        int port;
+        lock (_lock)
+        {
+            if (_shuttingDown || _reloadToken is null || _reloadPort == 0)
+                return false;
+            token = _reloadToken;
+            port = _reloadPort;
+        }
+
+        return SendReload(token, port);
+    }
+
+    /// <summary>
     /// Starts <c>npm run dev</c> in the frontend directory and waits (up to a timeout) for the Vite
     /// dev server to start accepting connections. Failures are reported but non-fatal: the app still
     /// launches in Vite mode, where it will show a connection error until the server is reachable.
@@ -257,15 +428,6 @@ internal static class DevCommand
             return;
         }
 
-        if (IsPortOpen(ViteDevHost, ViteDevPort))
-        {
-            // A dev server is already listening (e.g. the user ran `npm run dev` themselves).
-            Console.WriteLine($"  Vite dev server already running at {ViteDevUrl}");
-            return;
-        }
-
-        Console.WriteLine("  Starting Vite dev server (npm run dev)...");
-
         var npm = OperatingSystem.IsWindows() ? "npm.cmd" : "npm";
         var psi = new ProcessStartInfo
         {
@@ -276,22 +438,70 @@ internal static class DevCommand
         psi.ArgumentList.Add("run");
         psi.ArgumentList.Add("dev");
 
-        try
+        StartDevServer(psi, ViteDevUrl, "Vite dev server", "npm. Is Node.js installed and on PATH?");
+    }
+
+    /// <summary>
+    /// Starts the frontend dev server configured in <c>ryn.json</c> (<c>dev.command</c>) in the project
+    /// directory and waits for <c>dev.url</c> to start accepting connections. A server that is already
+    /// listening on the URL is reused, matching the Vite path.
+    /// </summary>
+    private static void StartConfiguredDevServer(string projectDir, DevServerSettings devServer)
+    {
+        var psi = new ProcessStartInfo
         {
-            lock (_lock)
-                _viteProcess = Process.Start(psi);
+            WorkingDirectory = projectDir,
+            UseShellExecute = false,
+        };
+
+        // Run through the platform shell so compound commands (`npm run dev`, `python -m http.server`,
+        // env-prefixing) work without re-implementing shell parsing.
+        if (OperatingSystem.IsWindows())
+        {
+            psi.FileName = "cmd.exe";
+            psi.ArgumentList.Add("/c");
         }
-        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
+        else
         {
-            Console.Error.WriteLine("  Could not start npm. Is Node.js installed and on PATH?");
-            Console.Error.WriteLine($"  Run the dev server manually:  cd {frontendDir} && npm run dev");
+            psi.FileName = "/bin/sh";
+            psi.ArgumentList.Add("-c");
+        }
+        psi.ArgumentList.Add(devServer.Command);
+
+        StartDevServer(psi, devServer.Url, $"dev server ({devServer.Command})", "Check the dev.command in ryn.json.");
+    }
+
+    /// <summary>
+    /// Starts a frontend dev server process (unless something is already listening on <paramref
+    /// name="url"/>) and waits for the URL to answer. Failures are reported but non-fatal: the app
+    /// still launches and shows a connection error until the server is reachable.
+    /// </summary>
+    private static void StartDevServer(ProcessStartInfo psi, Uri url, string label, string failureHint)
+    {
+        if (IsPortOpen(url.Host, url.Port))
+        {
+            // A dev server is already listening (e.g. the user ran it themselves).
+            Console.WriteLine($"  {label} already running at {url}");
             return;
         }
 
-        if (WaitForPort(ViteDevHost, ViteDevPort, TimeSpan.FromSeconds(30)))
-            Console.WriteLine($"  Vite dev server ready at {ViteDevUrl}");
+        Console.WriteLine($"  Starting {label}...");
+
+        try
+        {
+            lock (_lock)
+                _devServerProcess = Process.Start(psi);
+        }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
+        {
+            Console.Error.WriteLine($"  Could not start {label}: {failureHint}");
+            return;
+        }
+
+        if (WaitForPort(url.Host, url.Port, TimeSpan.FromSeconds(30)))
+            Console.WriteLine($"  {label} ready at {url}");
         else
-            Console.Error.WriteLine($"  Vite dev server did not become ready at {ViteDevUrl} within 30s.");
+            Console.Error.WriteLine($"  {label} did not become ready at {url} within 30s.");
     }
 
     /// <summary>Blocks until the TCP port accepts a connection, or the timeout elapses.</summary>
@@ -301,10 +511,10 @@ internal static class DevCommand
         while (DateTime.UtcNow < deadline)
         {
             // Give up early if the dev-server process died (e.g. a missing dependency).
-            Process? vite;
+            Process? devServer;
             lock (_lock)
-                vite = _viteProcess;
-            if (vite is { HasExited: true })
+                devServer = _devServerProcess;
+            if (devServer is { HasExited: true })
                 return false;
 
             if (IsPortOpen(host, port))
@@ -332,7 +542,7 @@ internal static class DevCommand
 
     private static void LaunchApp(string projectDir, string projectName)
     {
-        var outputDir = Path.Combine(projectDir, "bin", "Debug", "net10.0");
+        var outputDir = _outputDir;
         var exeName = OperatingSystem.IsWindows() ? projectName + ".exe" : projectName;
         var executable = Path.Combine(outputDir, exeName);
 
@@ -355,6 +565,18 @@ internal static class DevCommand
         // instead of loading the static wwwroot files.
         if (_viteMode)
             psi.ArgumentList.Add("--vite");
+
+        // Dev-only handshake for the in-place reload channel (and, in dev-server mode, the URL the
+        // webview should open). The app only honors these when it is a debug build, so a shipped
+        // Release binary ignores them entirely.
+        if (_reloadToken is not null && _reloadPort != 0)
+        {
+            psi.EnvironmentVariables[ReloadPortVariable] = _reloadPort.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            psi.EnvironmentVariables[ReloadTokenVariable] = _reloadToken;
+        }
+
+        if (_devServerUrl is not null)
+            psi.EnvironmentVariables[DevUrlVariable] = _devServerUrl.ToString();
 
         // Assign under the lock so a concurrent KillApp (from a signal handler racing a rebuild)
         // never observes a half-published _appProcess or leaks one it didn't see (CLI-19).
@@ -382,17 +604,17 @@ internal static class DevCommand
         }
     }
 
-    private static void KillVite()
+    private static void KillDevServer()
     {
         lock (_lock)
         {
-            if (_viteProcess is { HasExited: false })
+            if (_devServerProcess is { HasExited: false })
             {
-                try { _viteProcess.Kill(entireProcessTree: true); }
+                try { _devServerProcess.Kill(entireProcessTree: true); }
                 catch (InvalidOperationException) { /* already exited */ }
             }
 
-            _viteProcess = null;
+            _devServerProcess = null;
         }
     }
 
@@ -404,7 +626,7 @@ internal static class DevCommand
     private static void SyncFrontendFiles(string projectDir)
     {
         var sourceDir = Path.Combine(projectDir, "wwwroot");
-        var targetDir = Path.Combine(projectDir, "bin", "Debug", "net10.0", "wwwroot");
+        var targetDir = Path.Combine(_outputDir, "wwwroot");
 
         if (!Directory.Exists(sourceDir))
         {
@@ -525,15 +747,35 @@ internal static class DevCommand
             return;
 
         Console.WriteLine("  Frontend change detected.");
-        Console.WriteLine("  Refreshing (no rebuild)...");
+        Console.WriteLine("  Syncing wwwroot (no rebuild)...");
 
         lock (_lock)
         {
             if (_shuttingDown)
                 return;
 
-            KillApp();
             SyncFrontendFiles(projectDir);
+        }
+
+        // Preferred path: ask the running app to reload its page in place (CMP-07), the window,
+        // process and page state all survive. The app re-runs its current navigation, so scheme-
+        // served wwwroot content, local-server content and dev-server URLs all pick up the change.
+        if (SendReload())
+        {
+            Console.WriteLine("  Reloaded the page in place.");
+            return;
+        }
+
+        // Fallback when the channel is unavailable (channel disabled, a Release-style build that
+        // ignores it, the listener bind lost its port, or the app already exited): restart the app,
+        // matching the pre-channel behavior.
+        Console.WriteLine("  Reload channel unavailable; restarting the app...");
+        lock (_lock)
+        {
+            if (_shuttingDown)
+                return;
+
+            KillApp();
             LaunchApp(projectDir, projectName);
         }
     }

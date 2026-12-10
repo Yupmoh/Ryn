@@ -165,7 +165,11 @@ public sealed class RynOptions
     /// </summary>
     public LinuxDisplayBackend LinuxDisplayBackend { get => _linuxDisplayBackend; set => Set(ref _linuxDisplayBackend, value); }
 
-    /// <summary>URL to navigate to on startup. Mutually exclusive with <see cref="Html"/> and <see cref="ContentDirectory"/>.</summary>
+    /// <summary>
+    /// URL to navigate to on startup. Mutually exclusive with <see cref="Html"/> and <see cref="ContentDirectory"/>.
+    /// In a debug build launched by <c>ryn dev</c> with a configured dev server, the URL from the
+    /// <c>RYN_DEV_URL</c> dev-handshake variable overrides whatever is set here (CMP-07, docs/dev-loop.md).
+    /// </summary>
     public Uri? Url { get => _url; set => Set(ref _url, value); }
 
     /// <summary>Raw HTML string to load on startup. Mutually exclusive with <see cref="Url"/> and <see cref="ContentDirectory"/>.</summary>
