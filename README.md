@@ -145,7 +145,7 @@ dotnet tool install -g Ryn.Cli
 
 ### Option 2: Build from Source
 
-Requires [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0), Git, and [GitHub CLI](https://cli.github.com/) (`gh`).
+Requires the [.NET 11 SDK](https://dotnet.microsoft.com/download/dotnet/11.0) (the packages still target `net10.0`), Git, and [GitHub CLI](https://cli.github.com/) (`gh`).
 
 **macOS:**
 ```bash

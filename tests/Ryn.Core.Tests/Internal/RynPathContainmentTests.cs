@@ -17,7 +17,7 @@ public sealed class RynPathContainmentTests
     private static string P(params string[] segments)
     {
         var root = OperatingSystem.IsWindows() ? @"C:\" : "/";
-        return Path.GetFullPath(Path.Combine(root, Path.Combine(segments)));
+        return Path.GetFullPath(Path.Combine([root, .. segments]));
     }
 
     private static string WithTrailingSep(string path) => path + Path.DirectorySeparatorChar;

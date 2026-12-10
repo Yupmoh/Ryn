@@ -151,7 +151,7 @@ public sealed class GlobalShortcutServiceTests : IDisposable
 
         events.Should().ContainSingle();
         events[0].Name.Should().Be("globalShortcut.activated");
-        JsonDocument.Parse(events[0].Json).RootElement.GetString().Should().Be("Shift+CmdOrCtrl+A");
+        JsonElement.Parse(events[0].Json).GetString().Should().Be("Shift+CmdOrCtrl+A");
     }
 
     [Fact]

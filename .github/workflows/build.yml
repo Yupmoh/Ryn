@@ -100,10 +100,12 @@ jobs:
       - name: Setup .NET
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
-          # TST-17: pin the SDK to global.json (10.0.100, rollForward latestMinor) so CI and local
+          # TST-17: pin the SDK to global.json (11.0, rollForward latestFeature) so CI and local
           # SDKs can't drift, and cache the restored NuGet packages. The repo uses central package
           # management with no lockfiles, so the cache key is derived from Directory.Packages.props
-          # (the single source of truth for every package version).
+          # (the single source of truth for every package version). Ryn targets net10.0, so the
+          # .NET 10 runtime is installed too and the tests run on the runtime consumers use.
+          dotnet-version: "10.0.x"
           global-json-file: global.json
           cache: true
           cache-dependency-path: Directory.Packages.props

@@ -16,7 +16,9 @@ bug reports, fixes, plugins, docs, and platform support (Windows/Linux especiall
 
 Prerequisites:
 
-- **.NET 10 SDK** (preview) — every project targets `net10.0`.
+- **.NET 11 SDK**: the repo builds with SDK 11 and latest C# (`global.json`), while every library
+  still targets `net10.0` so apps on .NET 10 LTS keep working. Install the .NET 10 runtime too to run
+  the tests on the runtime those apps use (CI does); without it they roll forward to .NET 11.
 - macOS, Windows, or Linux. Native webview support is exercised in real apps on
   all three platforms; some capability-specific Linux and Windows caveats remain.
 - For building the native saucer libraries from source: `cmake` + `ninja`.

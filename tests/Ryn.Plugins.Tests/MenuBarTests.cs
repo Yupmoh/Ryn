@@ -248,7 +248,7 @@ public sealed class MenuBarServiceTests : IDisposable
 
         events.Should().ContainSingle();
         events[0].Name.Should().Be("menubar.itemClicked");
-        JsonDocument.Parse(events[0].Json).RootElement.GetString().Should().Be("""open-"quoted"-id""");
+        JsonElement.Parse(events[0].Json).GetString().Should().Be("""open-"quoted"-id""");
     }
 
     [Fact]
