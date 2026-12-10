@@ -392,6 +392,8 @@ public sealed class SidecarManager : ISidecarManager
 #pragma warning restore CA2025
 
             var startTime = new DateTimeOffset(process.StartTime.ToUniversalTime(), TimeSpan.Zero);
+            if (!SidecarProcessStartTime.TryReadStamp(process.Id, out var startStamp))
+                throw new InvalidOperationException("The sidecar start time could not be read from the operating system.");
             var context = sidecar.CreateContext(process, instanceToken);
             await definition.Readiness.WaitUntilReadyAsync(context, cancellationToken)
                 .AsTask().WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -407,6 +409,7 @@ public sealed class SidecarManager : ISidecarManager
                 throw new InvalidOperationException(
                     $"Sidecar exited during identity verification with code {SafeExitCode(sidecar, process)}.");
 
+            sidecar.ProcessStartStamp = startStamp;
             sidecar.ProcessIdentity = new SidecarProcessIdentity(
                 process.Id,
                 startTime,
@@ -885,8 +888,9 @@ public sealed class SidecarManager : ISidecarManager
                 return false;
             }
 
-            var startTime = new DateTimeOffset(process.StartTime.ToUniversalTime(), TimeSpan.Zero);
-            return startTime == identity.StartTimeUtc &&
+            // Process.StartTime is cached on the retained object; read the kernel record again to detect PID reuse.
+            return SidecarProcessStartTime.TryReadStamp(process.Id, out var startStamp) &&
+                startStamp == sidecar.ProcessStartStamp &&
                 string.Equals(identity.InstanceToken, sidecar.InstanceToken, StringComparison.Ordinal);
         }
         catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException)
@@ -1183,6 +1187,7 @@ public sealed class SidecarManager : ISidecarManager
         public WindowsSidecarProcess? WindowsLifetime { get; set; }
         public UnixSidecarProcess? UnixLifetime { get; set; }
         public string InstanceToken { get; set; } = string.Empty;
+        public long ProcessStartStamp { get; set; }
         public FileStream? LaunchLock { get; set; }
         public Task[] OutputTasks { get; set; } = [];
         public bool ExplicitStop { get; set; }

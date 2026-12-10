@@ -384,6 +384,64 @@ public sealed class SidecarLifecycleTests : IAsyncLifetime
     }
 
     [UnixFact]
+    public async Task OwnedStopRefusesProcessWhoseKernelStartTimeNoLongerMatches()
+    {
+        var manager = CreateManager(Definition(
+            "reused-pid",
+            "while :; do sleep 1; done",
+            readiness: new SidecarCallbackReadinessProbe(static (_, _) => ValueTask.CompletedTask),
+            identity: TokenIdentity(),
+            externalConnector: new SidecarCallbackExternalConnector(static (_, _) =>
+                ValueTask.FromResult<SidecarProcessIdentity?>(null)),
+            keepRunning: true));
+        var id = new SidecarId("reused-pid");
+        var started = await manager.StartAsync(id);
+        var processId = started.Identity!.ProcessId;
+        try
+        {
+            // Simulate PID reuse: the live process at the retained PID started at a different kernel time than
+            // the launched one. The retained Process object still reports its cached launch-time StartTime.
+            var stampProperty = ManagedSidecarProperty("ProcessStartStamp");
+            var managed = GetManagedSidecar(manager, id);
+            stampProperty.SetValue(managed, (long)stampProperty.GetValue(managed)! + 1);
+
+            var refused = await Assert.ThrowsAsync<SidecarOwnershipException>(async () =>
+                await manager.StopAsync(id).AsTask().WaitAsync(TimeSpan.FromSeconds(10)));
+
+            refused.SidecarId.Should().Be(id);
+            IsRunning(processId).Should().BeTrue("a process whose identity cannot be confirmed must not be signalled");
+            manager.GetStatus(id).State.Should().Be(SidecarState.Failed);
+        }
+        finally
+        {
+            using var process = Process.GetProcessById(processId);
+            process.Kill(entireProcessTree: true);
+            await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        }
+    }
+
+    [Theory]
+    [InlineData("sh")]
+    [InlineData("a) (b")]
+    [InlineData("x) S 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 (y")]
+    [InlineData("")]
+    public void LinuxStatParserReadsStartTimeAfterTheLastParenthesis(string command)
+    {
+        var stat = $"4242 ({command}) S 1 4242 4242 0 -1 4194560 120 0 0 0 0 0 0 0 20 0 1 0 48517188 2236416 216 " +
+            "18446744073709551615 1 1 0 0 0 0 0 0 0 0 0 0 17 3 0 0 0 0 0 0 0 0 0 0 0 0 0\n";
+
+        SidecarProcessStartTime.TryParseLinuxStartTicks(stat, out var startTicks).Should().BeTrue();
+        startTicks.Should().Be(48517188);
+    }
+
+    [Theory]
+    [InlineData("4242 sh S 1 4242")]
+    [InlineData("4242 (sh) S 1 4242 4242 0 -1 4194560 120 0 0 0 0 0 0 0 20 0 1 0")]
+    [InlineData("4242 (sh) S 1 4242 4242 0 -1 4194560 120 0 0 0 0 0 0 0 20 0 1 0 -5 2236416")]
+    public void LinuxStatParserRejectsMalformedLines(string stat) =>
+        SidecarProcessStartTime.TryParseLinuxStartTicks(stat, out _).Should().BeFalse();
+
+    [UnixFact]
     public async Task StopForUpdatePermanentlyRejectsConcurrentAndLaterLaunches()
     {
         var stopEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -891,16 +949,20 @@ public sealed class SidecarLifecycleTests : IAsyncLifetime
             StopTimeout = TimeSpan.FromSeconds(1),
         };
 
-    private static object? GetWindowsLifetime(SidecarManager manager, SidecarId id)
+    private static object? GetWindowsLifetime(SidecarManager manager, SidecarId id) =>
+        ManagedSidecarProperty("WindowsLifetime").GetValue(GetManagedSidecar(manager, id));
+
+    private static object GetManagedSidecar(SidecarManager manager, SidecarId id)
     {
         var sidecars = (System.Collections.IDictionary)typeof(SidecarManager)
             .GetField("_sidecars", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
             .GetValue(manager)!;
-        var managed = sidecars[id]!;
-        return managed.GetType()
-            .GetProperty("WindowsLifetime", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public)!
-            .GetValue(managed);
+        return sidecars[id]!;
     }
+
+    private static System.Reflection.PropertyInfo ManagedSidecarProperty(string name) =>
+        typeof(SidecarManager).GetNestedType("ManagedSidecar", System.Reflection.BindingFlags.NonPublic)!
+            .GetProperty(name, System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public)!;
 
     private static void EmptyCachedModules(Process process)
     {
