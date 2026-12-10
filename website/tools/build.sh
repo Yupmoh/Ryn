@@ -35,6 +35,18 @@ if [ "$NODE_MAJOR" -lt 18 ]; then
 fi
 
 cd "$REPO_ROOT"
+
+# docfx publishes every docs/ page but only links the ones in docs/toc.yml; fail fast when a
+# new guide was added without a sidebar entry. docs/plan/ is internal and never published.
+unlisted=""
+while IFS= read -r page; do
+  grep -qF "href: ${page#docs/}" docs/toc.yml || unlisted="$unlisted $page"
+done < <(find docs -name '*.md' -not -path 'docs/plan/*' | sort)
+if [ -n "$unlisted" ]; then
+  echo "error: add these pages to docs/toc.yml:$unlisted" >&2
+  exit 1
+fi
+
 dotnet tool restore
 
 # docfx extracts API metadata with Roslyn but does not build the source generators; it loads

@@ -64,6 +64,8 @@ and plugins emit include:
 - `shell.stdout.<pid>`, `shell.stderr.<pid>`, and `shell.exit.<pid>` for processes started
   with `shell.spawn`, and `shell.pty.stdout.<sessionId>` / `shell.pty.exit.<sessionId>` for
   `shell.pty` sessions;
+- `store.change` with `{ store, key, value }` on the main window's page after every store
+  write, delete or clear (see the [store guide](../docs/store.md));
 - notification activation events (see the [notifications guide](../docs/notifications.md))
   and the per-pane events in the [webview panes guide](../docs/webview-panes.md).
 

@@ -7,6 +7,12 @@
   href: getting-started.md
 - name: Capabilities (ryn.json)
   href: capabilities.md
+- name: Dev loop
+  href: dev-loop.md
+- name: Store (settings)
+  href: store.md
+- name: HTTP fetch
+  href: http.md
 - name: Multi-window
   href: multi-window.md
 - name: WebView panes

@@ -8,6 +8,12 @@
   items:
     - name: Capabilities (ryn.json)
       href: ../docs/capabilities.md
+    - name: Dev loop
+      href: ../docs/dev-loop.md
+    - name: Store (settings)
+      href: ../docs/store.md
+    - name: HTTP fetch
+      href: ../docs/http.md
     - name: Multi-window
       href: ../docs/multi-window.md
     - name: WebView panes

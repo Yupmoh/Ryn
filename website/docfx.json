@@ -3,26 +3,10 @@
     {
       "src": [
         {
-          "files": [
-            "src/Ryn.Core/Ryn.Core.csproj",
-            "src/Ryn.Ipc/Ryn.Ipc.csproj",
-            "src/Ryn.Callbacks/Ryn.Callbacks.csproj",
-            "src/Ryn.Interop/Ryn.Interop.csproj",
-            "src/Ryn.Cli/Ryn.Cli.csproj",
-            "src/Ryn.Plugins.Audio/Ryn.Plugins.Audio.csproj",
-            "src/Ryn.Plugins.Badge/Ryn.Plugins.Badge.csproj",
-            "src/Ryn.Plugins.Clipboard/Ryn.Plugins.Clipboard.csproj",
-            "src/Ryn.Plugins.Dialog/Ryn.Plugins.Dialog.csproj",
-            "src/Ryn.Plugins.FileSystem/Ryn.Plugins.FileSystem.csproj",
-            "src/Ryn.Plugins.GlobalShortcut/Ryn.Plugins.GlobalShortcut.csproj",
-            "src/Ryn.Plugins.MenuBar/Ryn.Plugins.MenuBar.csproj",
-            "src/Ryn.Plugins.Notification/Ryn.Plugins.Notification.csproj",
-            "src/Ryn.Plugins.Shell/Ryn.Plugins.Shell.csproj",
-            "src/Ryn.Plugins.Sidecar/Ryn.Plugins.Sidecar.csproj",
-            "src/Ryn.Plugins.Tray/Ryn.Plugins.Tray.csproj",
-            "src/Ryn.Plugins.Updater/Ryn.Plugins.Updater.csproj",
-            "src/Ryn.Plugins.WebViewPane/Ryn.Plugins.WebViewPane.csproj"
-          ],
+          // Every shipped Ryn.* library, so a new plugin is documented without editing this list.
+          // The source generators are analyzers, not API, and src/Ryn is a code-free metapackage.
+          "files": ["src/Ryn.*/Ryn.*.csproj"],
+          "exclude": ["src/*.Generator/**"],
           "src": ".."
         }
       ],
