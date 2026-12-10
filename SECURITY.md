@@ -45,6 +45,8 @@ controls that enforce that boundary and how to configure them safely.
 
 `"scope"` entries restrict which paths `fs.*` commands may touch.
 
+- Entries are resolved **once, at load, against the app directory** (`AppContext.BaseDirectory`), never
+  against the working directory, which depends on how the app was launched. Absolute entries are used as-is.
 - Paths are **canonicalized (symlinks resolved at every component, including parents and not-yet-existing
   write targets) before** the containment check, so a symlink that lexically sits inside an allowed
   directory but points outside it is rejected.

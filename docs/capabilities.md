@@ -108,15 +108,29 @@ Notes:
 
 ## Filesystem `scope`
 
-`scope` restricts which paths `fs.*` commands may touch. Paths are canonicalized
-(symlinks resolved at every component) before the containment check.
+`scope` restricts which paths `fs.*` commands may touch.
 
-- **Variable:** `$APP_DATA` expands to the application's base directory
-  (`AppContext.BaseDirectory`). It is the only supported variable.
+Scope entries are resolved **once, when `ryn.json` is loaded, against the app directory**
+(`AppContext.BaseDirectory`, the directory holding the executable). They are never resolved
+against the current working directory, which depends on how the app was launched.
+
+- **Absolute paths** are used as-is.
+- **Relative paths** are resolved against the app directory. In a plain entry `..` segments are
+  collapsed, so `"$APP_DATA/../Resources"` reaches a macOS bundle's `Contents/Resources`. A glob
+  entry is kept verbatim, so one containing `..` matches nothing.
+- **Variable:** `$APP_DATA` expands to the app directory. It is the only supported variable:
+  `~` and `$HOME` are not expanded in scope entries, so `"~/docs"` names a `~` folder inside
+  the app directory. Use an absolute path to grant anything outside it.
 - **Globs:** `*` matches within a directory, `**` matches across directories, `?` matches
   a single character. Example: `"$APP_DATA/**"` allows everything under the app directory.
-- **Relative paths** are resolved against the app base directory; absolute paths are used as-is.
-- An **empty** `"scope": []` is an explicit deny-all: no path is in scope.
+- An **empty** `"scope": []` is an explicit deny-all: no path is in scope. An empty string
+  entry (`""`) is rejected when `ryn.json` is loaded.
+
+Request paths sent by the page are **normalized before matching**: a leading `~` or `$HOME`
+expands to the user's home directory, a relative path is resolved against the app directory,
+`..` segments are collapsed, and symlinks are resolved at every component. Only the resulting
+canonical path is checked against the scope, so `..`, a symlink or a percent-encoded separator
+(which is never decoded) cannot reach outside it.
 
 ```json
 "fs": { "allow": ["readTextFile"], "scope": ["$APP_DATA/content/**"] }
@@ -160,7 +174,9 @@ over the legacy binary-only `commands` list.
 }
 ```
 
-- `name` is the command binary (resolved on `PATH`).
+- `name` is the command binary (resolved on `PATH`). A name containing a path separator is
+  a path: absolute ones are used as-is and relative ones are resolved against the app
+  directory, never the working directory.
 - `args` is an ordered list of argument rules. Each entry is either a **string literal**
   (matched exactly) or an object `{ "validator": "<regex>" }` matched as a full-string regex.
 - The invocation's argv must match a scope **exactly**, including length. `"args": []` allows

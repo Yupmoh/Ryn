@@ -74,7 +74,7 @@ public sealed class PathValidator
         if (_options.AccessDenied) throw new UnauthorizedAccessException("File system access is denied by capability policy");
         var granted = path.StartsWith("ryn-grant-", StringComparison.Ordinal) ? _grants.Resolve(path, operation) : null;
         var expanded = granted is null ? ExpandHome(path) : granted;
-        var canonical = Canonicalize(Path.IsPathRooted(expanded) ? expanded : Path.Combine(AppContext.BaseDirectory, expanded));
+        var canonical = Canonicalize(expanded);
         if (granted is not null) return canonical;
         if (_options.AllowedPaths.Count == 0)
         {
@@ -130,8 +130,11 @@ public sealed class PathValidator
 
     /// <summary>
     /// Returns the fully canonical absolute form of <paramref name="path"/>, following symlinks at
-    /// every component. For a target that does not yet exist, the longest existing ancestor is
-    /// canonicalized and the remaining (lexical) segments are appended.
+    /// every component. A relative path is anchored to the app base directory
+    /// (<see cref="AppContext.BaseDirectory"/>), the same base <c>ryn.json</c> scopes use, never to the
+    /// process's launch-dependent current directory. For a target that does not yet exist, the longest
+    /// existing ancestor is canonicalized and the remaining (lexical) segments are appended.
     /// </summary>
-    internal static string Canonicalize(string path) => RynPath.Canonicalize(path);
+    internal static string Canonicalize(string path) =>
+        RynPath.Canonicalize(Path.GetFullPath(path, AppContext.BaseDirectory));
 }

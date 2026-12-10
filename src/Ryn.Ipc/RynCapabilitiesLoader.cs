@@ -346,36 +346,29 @@ public static partial class RynCapabilitiesLoader
             urls?.AsReadOnly());
     }
 
+    /// <summary>
+    /// Resolves a <c>scope</c> entry to the absolute form enforcement compares against. Relative entries,
+    /// and the <c>$APP_DATA</c> variable, are anchored to the app base directory
+    /// (<see cref="AppContext.BaseDirectory"/>), never to the process's current directory: that depends on
+    /// how the app happened to be launched (terminal, shortcut, autostart), so a CWD-relative scope would
+    /// grant whatever directory the user started the app from. Absolute entries are used as-is.
+    /// </summary>
     internal static string ResolveScopePath(string raw)
     {
-        // Glob patterns are stored with the literal prefix resolved but the glob portion preserved,
-        // so that Path.GetFullPath never mangles '*'/'?' (and never throws on Windows).
-        if (GlobMatcher.IsGlob(raw))
-            return ResolveGlobScopePath(raw);
+        // An empty entry is a typo, not "the app directory"; fail loudly rather than widen the scope.
+        if (raw.Length == 0)
+            throw new InvalidOperationException("Invalid scope entry: a scope path cannot be empty");
 
-        if (raw.StartsWith(AppDataVariable, StringComparison.Ordinal))
-        {
-            var suffix = raw[AppDataVariable.Length..];
-            return Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, suffix.TrimStart('/', '\\')));
-        }
+        // "$APP_DATA/x" is the app base directory plus "x", i.e. the same entry as the relative "x".
+        var path = raw.StartsWith(AppDataVariable, StringComparison.Ordinal)
+            ? raw[AppDataVariable.Length..].TrimStart('/', '\\')
+            : raw;
 
-        return Path.GetFullPath(raw);
-    }
+        // Glob patterns keep their glob portion verbatim so Path.GetFullPath never mangles '*'/'?'; only the
+        // separators are normalized.
+        if (GlobMatcher.IsGlob(path))
+            return (Path.IsPathRooted(path) ? path : Path.Combine(AppContext.BaseDirectory, path)).Replace('\\', '/');
 
-    private static string ResolveGlobScopePath(string raw)
-    {
-        string expanded = raw;
-        if (raw.StartsWith(AppDataVariable, StringComparison.Ordinal))
-        {
-            var suffix = raw[AppDataVariable.Length..].TrimStart('/', '\\');
-            expanded = Path.Combine(AppContext.BaseDirectory, suffix);
-        }
-        else if (!Path.IsPathRooted(raw))
-        {
-            expanded = Path.Combine(AppContext.BaseDirectory, raw);
-        }
-
-        // Normalize separators without collapsing glob segments.
-        return expanded.Replace('\\', '/');
+        return Path.GetFullPath(path, AppContext.BaseDirectory);
     }
 }

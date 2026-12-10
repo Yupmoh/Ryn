@@ -115,7 +115,9 @@ public sealed class ShellExecutionPolicy
 
         if (hasPathSeparator)
         {
-            var canonical = Path.GetFullPath(command);
+            // Anchored to the app base directory, like ryn.json scopes, so a relative command path never
+            // reaches a binary in whatever directory the app was launched from.
+            var canonical = Path.GetFullPath(command, AppContext.BaseDirectory);
             if (_allowedFullPaths.Contains(canonical))
                 return canonical;
             throw new UnauthorizedAccessException($"Command path '{command}' is not in the allowed list");
@@ -142,7 +144,7 @@ public sealed class ShellExecutionPolicy
 
             if (hasPath)
             {
-                full.Add(Path.GetFullPath(cmd));
+                full.Add(Path.GetFullPath(cmd, AppContext.BaseDirectory));
                 continue;
             }
 
