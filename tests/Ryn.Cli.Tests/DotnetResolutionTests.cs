@@ -61,8 +61,8 @@ public sealed class DotnetResolutionTests
 
         stdout.Should().Contain("Ryn Doctor", because);
         stdout.Should().NotContain("dotnet not found", because);
-        // doctor prints e.g. "[ OK ] .NET SDK — 10.0.300"
-        stdout.Should().MatchRegex(@"\.NET SDK[^\n]*10\.", because);
+        // doctor prints e.g. "[ OK ] .NET SDK — 11.0.101"
+        stdout.Should().MatchRegex(@"\[ OK \] \.NET SDK[^\n]*\d+\.\d+\.\d+", because);
     }
 
     [Fact]
@@ -116,7 +116,7 @@ public sealed class DotnetResolutionTests
             var because = $"the resolver must skip the broken symlink and resolve via DOTNET_ROOT.\nstdout:\n{stdout}\nstderr:\n{stderr}";
 
             stdout.Should().NotContain("'--version' failed", because); // would mean the broken link was returned
-            stdout.Should().MatchRegex(@"\.NET SDK[^\n]*10\.", because);
+            stdout.Should().MatchRegex(@"\[ OK \] \.NET SDK[^\n]*\d+\.\d+\.\d+", because);
         }
         finally
         {

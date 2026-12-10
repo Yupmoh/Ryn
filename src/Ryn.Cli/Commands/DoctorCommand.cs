@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Globalization;
 using System.Runtime.InteropServices;
 
 namespace Ryn.Cli.Commands;
@@ -77,10 +78,12 @@ internal static class DoctorCommand
             return CheckResult.Fail($"dotnet found at {dotnetPath} but '--version' failed");
 
         version = version.Trim();
-        if (version.StartsWith("10.", StringComparison.Ordinal))
+        // Ryn targets net10.0, which every SDK from 10 on can build.
+        var dot = version.IndexOf('.', StringComparison.Ordinal);
+        if (dot > 0 && int.TryParse(version.AsSpan(0, dot), NumberStyles.None, CultureInfo.InvariantCulture, out var major) && major >= 10)
             return CheckResult.Ok(version);
 
-        return CheckResult.Fail($"found {version}, need 10.x");
+        return CheckResult.Fail($"found {version}, need 10 or newer");
     }
 
     // Native libraries Ryn loads at runtime. Mirrors NativeLibraryResolver._knownLibraries so the
