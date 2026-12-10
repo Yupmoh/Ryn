@@ -62,12 +62,19 @@ internal static partial class DeepLinkHandler
     /// Scans the process command line for the first argument that is an absolute URL whose scheme matches one
     /// of <paramref name="schemes"/>, and returns it (or <see langword="null"/>). Pure: no side effects.
     /// </summary>
-    private static Uri? ParseStartupUrl(IList<string> schemes)
+    private static Uri? ParseStartupUrl(IList<string> schemes) =>
+        FindUrl(Environment.GetCommandLineArgs().Skip(1), schemes);
+
+    /// <summary>
+    /// Returns the first of <paramref name="args"/> that is an absolute URL whose scheme matches one of
+    /// <paramref name="schemes"/>, or <see langword="null"/>. Also used for launches handed over by a second
+    /// instance.
+    /// </summary>
+    internal static Uri? FindUrl(IEnumerable<string> args, IList<string> schemes)
     {
-        var args = Environment.GetCommandLineArgs();
-        for (var i = 1; i < args.Length; i++)
+        foreach (var arg in args)
         {
-            if (!Uri.TryCreate(args[i], UriKind.Absolute, out var uri)) continue;
+            if (!Uri.TryCreate(arg, UriKind.Absolute, out var uri)) continue;
             foreach (var scheme in schemes)
             {
                 if (uri.Scheme.Equals(scheme, StringComparison.OrdinalIgnoreCase))

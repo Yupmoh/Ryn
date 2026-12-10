@@ -17,6 +17,7 @@ public sealed class RynApplicationBuilder
     private readonly List<Action<IServiceCollection>> _configureActions = [];
     private readonly List<Action<RynOptions>> _configureOptionsActions = [];
     private bool _built;
+    private bool _useDefaultSingleInstanceId;
     internal RynApplicationBuilder(RynOptions? programmaticOptions)
     {
         _programmaticOptions = programmaticOptions;
@@ -47,6 +48,34 @@ public sealed class RynApplicationBuilder
         _configureOptionsActions.Add(configure);
         return this;
     }
+
+    /// <summary>
+    /// Enables single-instance coordination: one running instance per user per <paramref name="appId"/>.
+    /// A later launch hands its command-line arguments and working directory to the running instance, which
+    /// raises <see cref="RynApplication.SecondInstanceLaunched"/>, brings its main window to the front and
+    /// emits the capability-gated <c>app.secondInstance</c> JavaScript event; the later launch then exits
+    /// with code 0 before creating any window.
+    /// </summary>
+    /// <param name="appId">
+    /// Identity shared by every launch that belongs to the same instance. Defaults to
+    /// <see cref="RynOptions.ApplicationId"/> when the app sets one, otherwise to the entry assembly name
+    /// (the unset <see cref="RynOptions.ApplicationId"/> default is shared by every Ryn app). Two apps that
+    /// share an id share one instance.
+    /// </param>
+    public RynApplicationBuilder UseSingleInstance(string? appId = null)
+    {
+        if (appId is null)
+        {
+            // Resolved in Build, after ConfigureOptions callbacks that may set ApplicationId have run.
+            _useDefaultSingleInstanceId = true;
+            return this;
+        }
+
+        ArgumentException.ThrowIfNullOrWhiteSpace(appId);
+        Options.SingleInstanceId = appId;
+        return this;
+    }
+
     /// <summary>Declares a custom URL scheme and attaches its handler before the initial page navigation.</summary>
     /// <exception cref="ArgumentException">Thrown for an invalid, reserved, or duplicate scheme.</exception>
     public RynApplicationBuilder ConfigureCustomScheme(
@@ -138,6 +167,9 @@ public sealed class RynApplicationBuilder
         if (DevReload.ProcessHandshake.DevUrl is { } devUrl
             && DevReload.IsDebugHost(Assembly.GetEntryAssembly))
             options.Url = devUrl;
+
+        if (_useDefaultSingleInstanceId && options.SingleInstanceId is null)
+            options.SingleInstanceId = options.ResolveAppUniqueId(Assembly.GetEntryAssembly()?.GetName().Name);
 
         ValidateOptions(options);
         ApplyProcessWideOptions(options);
@@ -298,6 +330,9 @@ public sealed class RynApplicationBuilder
         if (section[nameof(RynOptions.IpcCommandTimeout)] is { } ipcTimeout && TimeSpan.TryParse(ipcTimeout, CultureInfo.InvariantCulture, out var it))
             options.IpcCommandTimeout = it;
 
+        if (section[nameof(RynOptions.SingleInstanceId)] is { } singleInstanceId)
+            options.SingleInstanceId = singleInstanceId;
+
         // Url intentionally excluded — Uri binding needs TypeConverter reflection, keep code-only
     }
 
@@ -340,6 +375,7 @@ public sealed class RynApplicationBuilder
         CopyIfSet(target, source, nameof(RynOptions.CrossOriginIsolation), static (t, s) => t.CrossOriginIsolation = s.CrossOriginIsolation);
         CopyIfSet(target, source, nameof(RynOptions.MaxRequestBodyBytes), static (t, s) => t.MaxRequestBodyBytes = s.MaxRequestBodyBytes);
         CopyIfSet(target, source, nameof(RynOptions.IpcCommandTimeout), static (t, s) => t.IpcCommandTimeout = s.IpcCommandTimeout);
+        CopyIfSet(target, source, nameof(RynOptions.SingleInstanceId), static (t, s) => t.SingleInstanceId = s.SingleInstanceId);
 
         // Get-only collections aren't config-bound, so a non-empty programmatic collection simply replaces
         // the (empty) target. An empty programmatic collection is treated as "not configured" and left alone.
@@ -406,6 +442,10 @@ public sealed class RynApplicationBuilder
 
         if (options.IpcCommandTimeout <= TimeSpan.Zero)
             throw new InvalidOperationException($"RynOptions.IpcCommandTimeout must be greater than 0 (was {options.IpcCommandTimeout}).");
+
+        if (options.SingleInstanceId is { } singleInstanceId && string.IsNullOrWhiteSpace(singleInstanceId))
+            throw new InvalidOperationException(
+                "RynOptions.SingleInstanceId must be a non-empty, non-whitespace application id (see UseSingleInstance).");
 
         if (!Enum.IsDefined(options.LinuxRenderingMode))
             throw new InvalidOperationException($"RynOptions.LinuxRenderingMode has an invalid value ({options.LinuxRenderingMode}).");

@@ -12,9 +12,12 @@ public sealed class RynOptions
     // keys are compile-time C# property names. Not part of the public surface; AOT-safe (no reflection).
     private readonly HashSet<string> _setProperties = new(StringComparer.Ordinal);
 
+    /// <summary>The <see cref="ApplicationId"/> every app has until it sets its own.</summary>
+    internal const string DefaultApplicationId = "com.ryn.app";
+
     // Backing fields. Defaults live here so an untouched property reads its default without being marked
     // "set". Each public setter routes through Set(...) to record the assignment via [CallerMemberName].
-    private string _applicationId = "com.ryn.app";
+    private string _applicationId = DefaultApplicationId;
     private string _title = "Ryn Application";
     private int _width = 800;
     private int _height = 600;
@@ -50,6 +53,7 @@ public sealed class RynOptions
     private bool _crossOriginIsolation;
     private long _maxRequestBodyBytes = 32L * 1024 * 1024;
     private TimeSpan _ipcCommandTimeout = TimeSpan.FromSeconds(30);
+    private string? _singleInstanceId;
 
     /// <summary>Reverse-DNS application identifier (e.g. "com.example.myapp").</summary>
     public string ApplicationId { get => _applicationId; set => Set(ref _applicationId, value); }
@@ -252,6 +256,13 @@ public sealed class RynOptions
     /// <summary>Maximum time JavaScript IPC commands may wait for a host response. Default is 30 seconds.</summary>
     public TimeSpan IpcCommandTimeout { get => _ipcCommandTimeout; set => Set(ref _ipcCommandTimeout, value); }
 
+    /// <summary>
+    /// Identity that turns on single-instance coordination: one running instance per user per id.
+    /// <see langword="null"/> (the default) keeps multi-instance behavior. Set it with
+    /// <see cref="RynApplicationBuilder.UseSingleInstance"/> or the <c>Ryn:SingleInstanceId</c> configuration key.
+    /// </summary>
+    public string? SingleInstanceId { get => _singleInstanceId; set => Set(ref _singleInstanceId, value); }
+
     /// <summary>Custom URL schemes to register for deep linking (e.g., "myapp").</summary>
     public IList<string> DeepLinkSchemes { get; } = new List<string>();
 
@@ -287,6 +298,24 @@ public sealed class RynOptions
 
     /// <summary>True when <paramref name="propertyName"/> was explicitly assigned on this instance.</summary>
     internal bool IsSet(string propertyName) => _setProperties.Contains(propertyName);
+
+    /// <summary>
+    /// An identity unique to this app, for per-app OS state such as the single-instance election and the
+    /// launch-at-login entry: <see cref="ApplicationId"/> when the app set one, otherwise the entry assembly
+    /// name. The unset <see cref="ApplicationId"/> default is shared by every Ryn app, so state keyed by it
+    /// would collide between unrelated apps.
+    /// </summary>
+    /// <param name="entryAssemblyName">The entry assembly name; a parameter so tests can vary it.</param>
+    /// <exception cref="InvalidOperationException">No application id was set and the entry assembly name is unknown.</exception>
+    internal string ResolveAppUniqueId(string? entryAssemblyName)
+    {
+        if (IsSet(nameof(ApplicationId)))
+            return ApplicationId;
+        if (!string.IsNullOrWhiteSpace(entryAssemblyName))
+            return entryAssemblyName;
+        throw new InvalidOperationException(
+            "Set RynOptions.ApplicationId: the app has no identity of its own (the entry assembly name is unavailable).");
+    }
 
     private void Set<T>(ref T field, T value, [CallerMemberName] string propertyName = "")
     {

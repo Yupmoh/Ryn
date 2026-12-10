@@ -12,6 +12,7 @@ public sealed partial class RynApplication : IAsyncDisposable
     private readonly ILogger<RynApplication> _logger;
     private readonly List<IRynPlugin> _plugins = [];
     private NativeAppHost? _host;
+    private SingleInstanceChannel? _singleInstanceChannel;
     private volatile bool _running;
     private bool _disposed;
 
@@ -23,6 +24,21 @@ public sealed partial class RynApplication : IAsyncDisposable
 
     /// <summary>Fires when the app is opened via a registered deep link URL.</summary>
     public event EventHandler<DeepLinkEventArgs>? DeepLinkReceived;
+
+    /// <summary>
+    /// Fires in the primary instance when a later launch of the app (with
+    /// <see cref="RynApplicationBuilder.UseSingleInstance"/>) hands over its command-line arguments and working
+    /// directory before exiting. Raised on a background thread. After the handlers return, the main window
+    /// is raised and focused unless a handler cleared <see cref="SecondInstanceEventArgs.ActivateMainWindow"/>,
+    /// and the capability-gated <see cref="SecondInstanceEventName"/> JavaScript event is emitted on the main
+    /// window's webview. A launch that arrives before the main window exists is applied once it does.
+    /// </summary>
+    public event EventHandler<SecondInstanceEventArgs>? SecondInstanceLaunched;
+
+    /// <summary>The JavaScript event emitted on the main window for a second launch. Its payload is
+    /// <c>{ "args": [...], "workingDirectory": "..." }</c>, and it is delivered only when the capability
+    /// policy allows a command of the same name.</summary>
+    public const string SecondInstanceEventName = "app.secondInstance";
 
     internal RynApplication(IServiceProvider services)
     {
@@ -133,6 +149,24 @@ public sealed partial class RynApplication : IAsyncDisposable
         {
             var options = _services.GetRequiredService<RynOptions>();
 
+            // Single-instance election runs first, before any window, plugin initialization or native host
+            // exists: when a running primary takes this launch, Claim returns null and this process exits.
+            if (options.SingleInstanceId is { } singleInstanceId)
+            {
+                Log.SingleInstanceId(_logger, singleInstanceId);
+                var channel = SingleInstanceChannel.Claim(
+                    singleInstanceId,
+                    startupLaunch: new ForwardedLaunch(
+                        Environment.GetCommandLineArgs()[1..],
+                        Environment.CurrentDirectory),
+                    onForward: RaiseSecondInstance,
+                    logger: _logger);
+                if (channel is null)
+                    Environment.Exit(0);
+
+                _singleInstanceChannel = channel;
+            }
+
             // Create and publish the host BEFORE plugins initialize, so a plugin backend that resolves
             // IMainThreadDispatcher / IRynApplicationLifetime during its InitializeAsync marshals onto (and can
             // request shutdown of) the real host. The host buffers pre-loop work and drains it on the UI thread
@@ -237,6 +271,12 @@ public sealed partial class RynApplication : IAsyncDisposable
             if (domainHandler is not null) AppDomain.CurrentDomain.UnhandledException -= domainHandler;
             if (taskHandler is not null) TaskScheduler.UnobservedTaskException -= taskHandler;
             devReloadListener?.Dispose();
+
+            // Graceful shutdown (including SIGINT/SIGTERM through ShutdownSignals) removes the single-instance
+            // socket file and releases the election lock; a crash skips this and the next launch recovers the
+            // stale socket instead.
+            _singleInstanceChannel?.Dispose();
+            _singleInstanceChannel = null;
         }
 
         return ValueTask.CompletedTask;
@@ -265,6 +305,47 @@ public sealed partial class RynApplication : IAsyncDisposable
         app.RaiseDeepLink(url);
         return true;
     }
+
+    /// <summary>
+    /// Applies a launch handed over by a later instance: raises <see cref="SecondInstanceLaunched"/>, then
+    /// <see cref="DeepLinkReceived"/> when the arguments carry a declared deep-link URL (on Windows and Linux
+    /// the OS starts a process per URL, and that process exits before the deep-link path runs), then
+    /// activates the main window and emits the JavaScript event once the window exists. Called on the
+    /// single-instance server thread; exceptions are routed to <see cref="UnhandledException"/>.
+    /// </summary>
+    internal void RaiseSecondInstance(ForwardedLaunch launch)
+        => NativeGuard.Invoke(nameof(RaiseSecondInstance), () =>
+        {
+            var args = new SecondInstanceEventArgs { Args = launch.Args, WorkingDirectory = launch.WorkingDirectory };
+            SecondInstanceLaunched?.Invoke(this, args);
+
+            var schemes = _services.GetRequiredService<RynOptions>().DeepLinkSchemes;
+            if (schemes.Count > 0 && DeepLinkHandler.FindUrl(launch.Args, schemes) is { } url)
+                RaiseDeepLink(url);
+
+            var activate = args.ActivateMainWindow;
+            var emit = _services.GetService<CommandCapabilityGate>() is not { } gate || gate(SecondInstanceEventName);
+            if (!activate && !emit)
+                return;
+
+            // Runs now when the main window exists, otherwise once it is published. Activate and EmitEvent
+            // marshal onto the UI thread themselves.
+            _services.GetRequiredService<RynWindowAccessor>().OnReady(window =>
+            {
+                if (activate)
+                    window.Activate();
+                if (!emit)
+                    return;
+                try
+                {
+                    window.WebView.EmitEvent(SecondInstanceEventName, launch, SingleInstanceJsonContext.Default.ForwardedLaunch);
+                }
+                catch (Exception ex) when (ex is ObjectDisposedException or InvalidOperationException)
+                {
+                    // The window is closing; there is no page left to notify.
+                }
+            });
+        });
 
     /// <summary>
     /// Raised when an exception escapes the event loop, or (when <see cref="RynOptions.CaptureUnhandledExceptions"/>
@@ -372,6 +453,11 @@ public sealed partial class RynApplication : IAsyncDisposable
             host?.Dispose();
         }
 
+        // Release the single-instance channel (unlinks the socket file, releases the election lock) with
+        // the abnormal/early teardown path too; normal runs already disposed it in RunAsync's finally.
+        _singleInstanceChannel?.Dispose();
+        _singleInstanceChannel = null;
+
         // 3. App/services last.
         if (_services is IAsyncDisposable serviceDisposable)
         {
@@ -390,6 +476,9 @@ public sealed partial class RynApplication : IAsyncDisposable
 
         [LoggerMessage(Level = LogLevel.Information, Message = "Ryn application running")]
         public static partial void Running(ILogger logger);
+
+        [LoggerMessage(Level = LogLevel.Information, Message = "Single-instance id '{singleInstanceId}'")]
+        public static partial void SingleInstanceId(ILogger logger, string singleInstanceId);
 
         [LoggerMessage(Level = LogLevel.Information, Message = "Ryn application shutting down")]
         public static partial void ShuttingDown(ILogger logger);
