@@ -301,7 +301,8 @@ public sealed class SidecarLifecycleTests : IAsyncLifetime
         var childFile = Path.Combine(_tempDirectory, "persistent-child.pid");
         var definition = Definition(
             "persistent",
-            $"sleep 60 & echo $! > '{childFile}'; echo ready; wait",
+            // Write then rename: the readiness probe below must never see the file before the PID is in it.
+            $"sleep 60 & echo $! > '{childFile}.tmp' && mv '{childFile}.tmp' '{childFile}'; echo ready; wait",
             readiness: new SidecarCallbackReadinessProbe(async (_, token) =>
             {
                 while (!File.Exists(childFile)) await Task.Delay(10, token);
