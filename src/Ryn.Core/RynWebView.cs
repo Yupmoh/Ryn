@@ -576,7 +576,9 @@ public sealed class RynWebView : IRynWebView, Internal.ILocalServerHost, IDispos
 
     internal sealed record InlineHtmlResponse(byte[] Body, string MimeType);
 
-    internal void SetContentDirectory(string path) => _contentDirectory = Path.GetFullPath(path);
+    // A relative content directory is anchored to the app directory, never the launch-dependent current
+    // directory: anything served from here is the app's trusted page, with the IPC bridge.
+    internal void SetContentDirectory(string path) => _contentDirectory = Path.GetFullPath(path, AppContext.BaseDirectory);
 
     internal void SetCrossOriginIsolation(bool enabled) => _crossOriginIsolation = enabled;
 

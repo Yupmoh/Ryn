@@ -44,13 +44,13 @@ internal sealed class LocalWebServer : IAsyncDisposable
 
     public string Url { get; private set; } = "";
 
-    /// <param name="contentDirectory">Static content root, or null for an IPC-only server (e.g. backing a Vite dev server).</param>
+    /// <param name="contentDirectory">Static content root, or null for an IPC-only server (e.g. backing a Vite dev server). A relative path is anchored to the app directory (<see cref="AppContext.BaseDirectory"/>), never the launch-dependent current directory.</param>
     /// <param name="preferredPort">Fixed loopback port to try first.</param>
     /// <param name="allowedCorsOrigin">When set (e.g. a dev-server origin), that origin is trusted for IPC: the request guard accepts it and CORS echoes it. Other origins (loopback included) are rejected until the host authorizes them via <see cref="AuthorizeIpcOrigin"/>.</param>
     /// <param name="crossOriginIsolation">When true, static responses send COOP/COEP/CORP so the page is crossOriginIsolated (SharedArrayBuffer).</param>
     internal LocalWebServer(string? contentDirectory, int preferredPort, string? allowedCorsOrigin = null, bool crossOriginIsolation = false, long maxBodyBytes = 32L * 1024 * 1024)
     {
-        _contentDirectory = contentDirectory is null ? null : Path.GetFullPath(contentDirectory);
+        _contentDirectory = contentDirectory is null ? null : Path.GetFullPath(contentDirectory, AppContext.BaseDirectory);
         _preferredPort = preferredPort > 0 ? preferredPort : DefaultPort;
         if (NormalizeOrigin(allowedCorsOrigin) is { } configured)
             _trustedOrigins.Add(configured);

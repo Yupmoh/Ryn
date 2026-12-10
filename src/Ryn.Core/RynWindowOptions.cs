@@ -78,7 +78,8 @@ public sealed class RynWindowOptions
     /// <summary>Raw HTML string to load on open. Mutually exclusive with <see cref="Url"/> and <see cref="ContentDirectory"/>.</summary>
     public string? Html { get; set; }
 
-    /// <summary>Directory of static web content to serve via the ryn:// scheme.</summary>
+    /// <summary>Directory of static web content to serve via the ryn:// scheme. A relative path is resolved against
+    /// the app directory (<see cref="AppContext.BaseDirectory"/>), not the current directory.</summary>
     public string? ContentDirectory { get; set; }
 
     /// <summary>Whether to serve content through a local HTTP server instead of the custom scheme.</summary>
