@@ -234,9 +234,14 @@ Dev mode does three things:
 2. **Launches** the app window
 3. **Watches** for file changes:
    - C# file changes (`.cs`) trigger a full rebuild and relaunch
-   - Frontend file changes (`wwwroot/`) sync to the output directory and relaunch without rebuilding
+   - Frontend file changes (`wwwroot/`) sync to the output directory and **reload the page in
+     the running app in place**, no restart, so window and page state survive
 
 For a Vite project, `ryn dev` also auto-starts the Vite dev server (`npm run dev`) and points the webview at it — running `npm run dev` yourself in a second terminal is optional now (if a server is already listening on the Vite port, `ryn dev` reuses it). See the [Vite Integration Guide](vite-integration.md).
+
+Any frontend dev server can be wired the same way via a `dev` section in `ryn.json`
+(`devCommand` / `devUrl`). The in-place reload runs over a dev-only channel that exists
+only in debug builds launched by `ryn dev`; see the [Dev Loop guide](dev-loop.md).
 
 Press `Ctrl+C` to stop.
 
@@ -310,10 +315,10 @@ Ryn also supports events from C# to JavaScript:
 
 ```csharp
 // C# side: emit an event.
-// Preferred — strongly typed, serialized via source-generated JsonTypeInfo (AOT- and injection-safe):
+// Preferred, strongly typed, serialized via source-generated JsonTypeInfo (AOT- and injection-safe):
 webView.EmitEvent("dataUpdated", new Update(42), AppJsonContext.Default.Update);
 
-// String overload — the payload MUST be valid JSON; it is validated/canonicalized to prevent
+// String overload, the payload MUST be valid JSON; it is validated/canonicalized to prevent
 // script injection. An invalid JSON string throws ArgumentException.
 webView.EmitEvent("dataUpdated", "{\"count\": 42}");
 ```
@@ -577,7 +582,7 @@ ryn bundle --notarize                 # Submit for Apple notarization (macOS)
 ryn bundle --version 1.0.0            # Set bundle version
 ```
 
-If you don't pass `--icon` (or set `bundle.icon` in `ryn.json`), the bundle is branded with the Ryn default icon — a real `AppIcon.icns` on macOS, an `.ico` on Windows, and a hicolor PNG on Linux. At runtime every window also uses the Ryn icon by default; override it with `RynOptions.IconPath`.
+If you don't pass `--icon` (or set `bundle.icon` in `ryn.json`), the bundle is branded with the Ryn default icon, a real `AppIcon.icns` on macOS, an `.ico` on Windows, and a hicolor PNG on Linux. At runtime every window also uses the Ryn icon by default; override it with `RynOptions.IconPath`.
 
 You can also configure bundle metadata in `ryn.json`:
 

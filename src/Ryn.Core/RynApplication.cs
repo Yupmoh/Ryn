@@ -126,7 +126,7 @@ public sealed partial class RynApplication : IAsyncDisposable
         UnhandledExceptionEventHandler? domainHandler = null;
         EventHandler<UnobservedTaskExceptionEventArgs>? taskHandler = null;
 
-        // Declared outside the try so finally (below) can dispose it — locals declared inside the
+        // Declared outside the try so finally (below) can dispose it: locals declared inside the
         // try block are not visible to the finally handler.
         DevReloadListener? devReloadListener = null;
 

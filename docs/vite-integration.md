@@ -82,7 +82,12 @@ ryn dev --vite
    else
        opts.ContentDirectory = Path.Combine(AppContext.BaseDirectory, "wwwroot");
    ```
-3. **Rebuilds and relaunches** the C# backend when `.cs` files change.
+3. **Rebuilds and relaunches** the C# backend when `.cs` files change. In Vite mode the UI
+   is served by Vite (which does its own HMR), so `wwwroot/` is not watched.
+
+For non-Vite projects and other dev servers, see the [Dev Loop guide](dev-loop.md):
+plain `wwwroot/` apps get an in-place page reload on change (no restart), and any dev
+server can be auto-started via a `dev` section in `ryn.json`.
 
 Plain `ryn dev` auto-detects a Vite frontend (a `frontend/` directory with a
 `package.json`) and behaves the same way; use `--vite` to force Vite dev mode
