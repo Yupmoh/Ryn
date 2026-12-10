@@ -136,7 +136,6 @@ JavaScript                    ryn:// scheme handler              C# backend
 invoke('app.greet', {name:'W'})
   |
   +-- new Promise(resolve, reject)
-  |   store in pending[id]
   |   set IpcCommandTimeout guard (configurable; default 30s)
   |
   +-- XHR POST /ipc/cmd/{id}/app.greet
@@ -145,9 +144,9 @@ invoke('app.greet', {name:'W'})
                     HandleAppSchemeRequest()
                     Parse URL: /ipc/cmd/1/app.greet
                     ReadRequestBody() -> {"name":"W"}
-                    AcceptEmptyResponse() [immediate 200]
+                    TryBeginNativeResponse() [keep the executor]
                               |
-                    DispatchCommandAsync(1, "app.greet", body)
+                    RespondToCommandAsync("app.greet", body)
                               |                            Task.Run() -->
                               |                              |
                               |                        dispatcher.DispatchAsync()
@@ -166,7 +165,7 @@ invoke('app.greet', {name:'W'})
                               |                              |
                               |                        return __ToJson(result)
                               |                              |
-                    <-- result = "\"Hello, W!\"" (HTTP body; the 200 is sent first)
+                    <-- 200, body "\"Hello, W!\"" (500 + message on failure)
                               |
 x.onload = function()         |
   +-- clearTimeout
@@ -178,7 +177,7 @@ x.onload = function()         |
 
 **XHR, not fetch**: The bridge uses `XMLHttpRequest` because it works reliably with custom URL schemes across all webview implementations. Fetch has inconsistent behavior with non-HTTP schemes in some WebKit versions.
 
-**Immediate 200 response**: The scheme handler returns an empty 200 immediately after receiving the request; the command's actual result rides back on the `XMLHttpRequest` body (`x.onload` parses it). This avoids blocking the webview's resource loading thread.
+**Deferred response, no extra hop**: The scheme handler keeps the request's executor and returns at once, so the webview's resource-loading thread is never blocked. The command runs off the UI thread and its result is sent as the body of that same response (200, or 500 with an error message), which `x.onload` parses. Only host-initiated eval results (`/ipc/eval/...`) are acknowledged with an immediate empty 200.
 
 **Same-origin via ryn:// scheme**: Both content and IPC use the `ryn://app` origin. This eliminates CORS issues that arise when WebKit assigns a `null` origin to custom schemes.
 **Request limits**: `RynOptions.MaxRequestBodyBytes` bounds local-server request bodies (32 MiB by default). `RynOptions.IpcCommandTimeout` bounds how long JavaScript IPC waits for a host response.

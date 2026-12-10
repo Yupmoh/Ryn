@@ -150,8 +150,9 @@ because each OS runs a different engine. Always guard a flag behind an OS check.
 })
 ```
 
-You can also set `HardwareAcceleration`, `LinuxDisplayBackend`,
-`LinuxRenderingMode`, and `BrowserFlags` from `ryn.json` / configuration.
+You can also set `HardwareAcceleration`, `LinuxDisplayBackend`, and
+`LinuxRenderingMode` from configuration (the `Ryn` section of `appsettings.json`);
+`BrowserFlags` is code-only.
 Hardware acceleration and browser flags project onto secondary windows; both Linux
 options remain process-wide.
 
@@ -318,7 +319,7 @@ requires `Cross-Origin-Opener-Policy: same-origin` +
 })
 ```
 
-(or `"CrossOriginIsolation": true` in `ryn.json`). It applies to the `ryn://` scheme
+(or `"CrossOriginIsolation": true` in the `Ryn` section of `appsettings.json`). It applies to the `ryn://` scheme
 handler *and* the local HTTP server, and projects onto secondary windows. With it on:
 
 - `window.crossOriginIsolated === true`, so `SharedArrayBuffer` is available.
