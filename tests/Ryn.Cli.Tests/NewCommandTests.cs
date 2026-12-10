@@ -301,6 +301,148 @@ public sealed class NewCommandTests : IDisposable
         caps.IsAllowed("greet").Should().BeFalse("an unprefixed command has no granting plugin and is denied");
     }
 
+    // ── framework templates (CMP-13) ─────────────────────────────────────────
+
+    /// <summary>
+    /// `ryn new --template react|vue|svelte` scaffolds a <c>frontend/</c> Vite project for the named
+    /// framework with the same C# backend as the plain scaffold (only Program.cs switches to the
+    /// dev-server variant). The builds and IPC behavior are verified by the acceptance harness;
+    /// these pin the generated file set per framework.
+    /// </summary>
+    [Theory]
+    [InlineData("react", "main.tsx", "App.tsx", null)]
+    [InlineData("vue", "main.ts", "App.vue", "scripts/vue-tsc.cjs")]
+    [InlineData("svelte", "main.ts", "App.svelte", "svelte.config.js")]
+    public void New_FrameworkTemplate_CreatesFrameworkFrontend(string template, string entry, string component, string? extraFile)
+    {
+        var projectName = "FrameworkApp";
+        var result = RunCli("new", projectName, "--template", template);
+
+        result.ExitCode.Should().Be(0, because: $"--template {template} should scaffold. stderr: {result.StdErr}");
+
+        var projectDir = Path.Combine(_tempDir, projectName);
+        var frontendDir = Path.Combine(projectDir, "frontend");
+
+        // The framework's package.json carries the framework-specific dependency set.
+        var packageJson = File.ReadAllText(Path.Combine(frontendDir, "package.json"));
+        var frameworkDepMarker = template switch
+        {
+            "react" => "\"react\": \"^",
+            "vue" => "\"vue\": \"^",
+            _ => "\"svelte\": \"^",
+        };
+        packageJson.Should().Contain(frameworkDepMarker);
+        packageJson.Should().Contain("\"dev\": \"vite\"", because: "ryn dev auto-detects the vite dev script");
+
+        // The Vite config builds into ../wwwroot so production runs serve the built assets.
+        File.ReadAllText(Path.Combine(frontendDir, "vite.config.ts"))
+            .Should().Contain("outDir: '../wwwroot'");
+
+        File.Exists(Path.Combine(frontendDir, "index.html")).Should().BeTrue();
+        File.ReadAllText(Path.Combine(frontendDir, "index.html"))
+            .Should().Contain($"/src/{entry}", because: "the framework's entry module is loaded from index.html");
+
+        File.Exists(Path.Combine(frontendDir, "src", entry)).Should().BeTrue($"src/{entry} should exist");
+        File.Exists(Path.Combine(frontendDir, "src", component)).Should().BeTrue($"src/{component} should exist");
+        if (extraFile is not null)
+            File.Exists(Path.Combine(frontendDir, extraFile)).Should().BeTrue($"{extraFile} should exist");
+
+        // Typed window.__ryn declarations ship with every template.
+        var dts = File.ReadAllText(Path.Combine(frontendDir, "src", "ryn.d.ts"));
+        dts.Should().Contain("invoke(command: string");
+        dts.Should().Contain("on(event: string");
+        dts.Should().Contain("off(event: string");
+        dts.Should().Contain("__ryn: RynBridge");
+
+        // The backend reuses the dev-server-aware Program.cs, and wwwroot stays empty until the
+        // frontend build runs (it is build output for Vite-family scaffolds).
+        File.ReadAllText(Path.Combine(projectDir, "Program.cs"))
+            .Should().Contain("--vite", because: "ryn dev launches the app with --vite in dev mode");
+        File.Exists(Path.Combine(projectDir, "wwwroot", "index.html")).Should().BeFalse(
+            "wwwroot/index.html is produced by the frontend build, not the scaffold");
+    }
+
+    [Fact]
+    public void New_UnknownTemplateName_ReturnsErrorWithoutScaffolding()
+    {
+        var result = RunCli("new", "AngularApp", "--template", "angular");
+
+        result.ExitCode.Should().Be(1, because: "an unknown template name must be rejected");
+        result.StdErr.Should().Contain("Unknown template 'angular'");
+        result.StdErr.Should().Contain("plain, vite, react, vue, svelte",
+            because: "the error must name the valid templates so it is actionable");
+        Directory.Exists(Path.Combine(_tempDir, "AngularApp")).Should().BeFalse(
+            "a rejected template must not create the project directory");
+    }
+
+    [Fact]
+    public void New_TemplateEqualsForm_IsAccepted()
+    {
+        var result = RunCli("new", "EqFormApp", "--template=vue");
+
+        result.ExitCode.Should().Be(0, because: $"--template=vite style assignment should parse. stderr: {result.StdErr}");
+        File.Exists(Path.Combine(_tempDir, "EqFormApp", "frontend", "src", "App.vue")).Should().BeTrue();
+    }
+
+    [Fact]
+    public void New_TemplateFlagWithoutValue_IsRejected()
+    {
+        var result = RunCli("new", "NoValApp", "--template");
+
+        result.ExitCode.Should().NotBe(0, because: "--template needs a value");
+        result.StdErr.Should().Contain("requires a value");
+        Directory.Exists(Path.Combine(_tempDir, "NoValApp")).Should().BeFalse();
+    }
+
+    [Fact]
+    public void New_UnknownOption_IsRejected()
+    {
+        var result = RunCli("new", "FlagApp", "--bogus");
+
+        result.ExitCode.Should().NotBe(0, because: "unknown flags must be rejected rather than silently ignored");
+        result.StdErr.Should().Contain("Unknown option '--bogus'");
+    }
+
+    /// <summary>
+    /// `--vite` stays the legacy alias for `--template vite`: the vanilla TypeScript scaffold, not a
+    /// framework one, and no interactive picker.
+    /// </summary>
+    [Fact]
+    public void New_ViteFlag_StillSelectsVanillaVite()
+    {
+        var result = RunCli("new", "LegacyViteApp", "--vite");
+
+        result.ExitCode.Should().Be(0, because: $"--vite must keep working. stderr: {result.StdErr}");
+
+        var frontendDir = Path.Combine(_tempDir, "LegacyViteApp", "frontend");
+        File.Exists(Path.Combine(frontendDir, "src", "main.ts")).Should().BeTrue();
+        File.Exists(Path.Combine(frontendDir, "src", "ryn.d.ts")).Should().BeTrue();
+
+        var packageJson = File.ReadAllText(Path.Combine(frontendDir, "package.json"));
+        packageJson.Should().NotContain("react");
+        packageJson.Should().NotContain("\"vue\":");
+        packageJson.Should().NotContain("svelte");
+    }
+
+    /// <summary>
+    /// Non-TTY default behavior is pinned: with redirected stdin (how this test runner invokes the
+    /// CLI, and how scripts/CI invoke it), `ryn new <name>` without a template flag must produce the
+    /// historical plain HTML scaffold and never prompt.
+    /// </summary>
+    [Fact]
+    public void New_NonInteractiveDefault_StaysPlainHtml()
+    {
+        var result = RunCli("new", "DefaultApp");
+
+        result.ExitCode.Should().Be(0, because: $"the non-interactive default must still succeed. stderr: {result.StdErr}");
+
+        var projectDir = Path.Combine(_tempDir, "DefaultApp");
+        File.Exists(Path.Combine(projectDir, "wwwroot", "index.html")).Should().BeTrue(
+            "the plain scaffold serves a static wwwroot/index.html");
+        Directory.Exists(Path.Combine(projectDir, "frontend")).Should().BeFalse(
+            "the non-interactive default must not scaffold a frontend/ directory");
+    }
+
     /// <summary>
     /// Minimal capability evaluator that mirrors the contract enforced by
     /// <c>Ryn.Ipc.RynCapabilitiesLoader</c>/<c>RynCapabilities.ThrowIfDenied</c>: a command is
@@ -352,11 +494,15 @@ public sealed class NewCommandTests : IDisposable
             WorkingDirectory = _tempDir,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
+            // Redirect (and immediately close) stdin so the CLI sees a non-TTY with EOF: the
+            // interactive template picker must never trigger under test/script invocation.
+            RedirectStandardInput = true,
             UseShellExecute = false,
             CreateNoWindow = true,
         };
 
         using var process = Process.Start(psi)!;
+        process.StandardInput.Close();
         var stdout = process.StandardOutput.ReadToEnd();
         var stderr = process.StandardError.ReadToEnd();
         process.WaitForExit(TimeSpan.FromSeconds(120));

@@ -80,6 +80,65 @@ public sealed class ScaffoldParityTests : IDisposable
         rynNewCsproj.Should().Contain("<TargetFramework>net10.0</TargetFramework>");
     }
 
+    /// <summary>
+    /// CMP-13: the react/vue/svelte scaffolds keep the plain scaffold's backend contract byte-for-byte
+    /// (same csproj PropertyGroup and Content ItemGroup, appsettings.json, ryn.json, and Commands.cs);
+    /// only Program.cs switches to the dev-server variant that also handles <c>--vite</c>. Backend
+    /// behavior is therefore identical regardless of template choice, and only Program.cs differs.
+    /// </summary>
+    [Theory]
+    [InlineData("react")]
+    [InlineData("vue")]
+    [InlineData("svelte")]
+    public void RynNew_FrameworkTemplate_KeepsPlainBackendFiles(string template)
+    {
+        const string name = "ParityFwApp";
+        var result = RunCli("new", name, "--template", template);
+        result.ExitCode.Should().Be(0, because: $"ryn new --template {template} should succeed. stderr: {result.StdErr}");
+
+        var genDir = Path.Combine(_tempDir, name);
+
+        string[] sharedFiles = ["Commands.cs", "ryn.json", "appsettings.json"];
+        foreach (var rel in sharedFiles)
+        {
+            var fromTemplate = Substitute(ReadTemplate(rel), name);
+            var fromRynNew = Read(Path.Combine(genDir, rel));
+            Norm(fromRynNew).Should().Be(Norm(fromTemplate),
+                because: $"'{rel}' must be identical across the plain and {template} scaffolds");
+        }
+
+        var tmplCsproj = Substitute(ReadTemplate("RynApp1.csproj"), name);
+        var genCsproj = Read(Path.Combine(genDir, $"{name}.csproj"));
+        Norm(Block(genCsproj, "<PropertyGroup>", "</PropertyGroup>"))
+            .Should().Be(Norm(Block(tmplCsproj, "<PropertyGroup>", "</PropertyGroup>")),
+                because: "the framework scaffold's csproj PropertyGroup must match the plain scaffold");
+        Norm(Block(genCsproj, "<ItemGroup>", "</ItemGroup>"))
+            .Should().Be(Norm(Block(tmplCsproj, "<ItemGroup>", "</ItemGroup>")),
+                because: "the framework scaffold's Content ItemGroup must match the plain scaffold");
+
+        Read(Path.Combine(genDir, "Program.cs"))
+            .Should().Contain("""args.Contains("--vite")""",
+                because: "the framework scaffold reuses the dev-server-aware Program.cs (ryn dev compatibility)");
+        File.Exists(Path.Combine(genDir, "wwwroot", "index.html")).Should().BeFalse(
+            "for Vite-family scaffolds wwwroot/index.html is build output, not scaffolded");
+    }
+
+    /// <summary>
+    /// Decision (CMP-13): the dotnet-new pack stays plain-only. Framework scaffolds are `ryn new`'s
+    /// job because they need `npm install`/vite builds that `dotnet new` postActions cannot run, and
+    /// ScaffoldParity would have to grow per-framework template copies to hold them to the same bar.
+    /// This pins the decision so giving the pack a framework choice later is a conscious change that
+    /// comes with its own parity tests.
+    /// </summary>
+    [Fact]
+    public void TemplatePack_StaysPlainOnly_FrameworkScaffoldsComeFromRynNew()
+    {
+        var json = File.ReadAllText(Path.Combine(TemplateDir, ".template.config", "template.json"));
+        using var doc = JsonDocument.Parse(json);
+        doc.RootElement.GetProperty("symbols").TryGetProperty("Template", out _).Should().BeFalse(
+            "the dotnet-new pack deliberately has no frontend-template choice parameter");
+    }
+
     // ── helpers ──────────────────────────────────────────────────────────────
 
     private static string ReadTemplate(string relativePath) =>
@@ -114,11 +173,15 @@ public sealed class ScaffoldParityTests : IDisposable
             WorkingDirectory = _tempDir,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
+            // Redirect (and immediately close) stdin so the CLI sees a non-TTY with EOF: the
+            // interactive template picker must never trigger under test/script invocation.
+            RedirectStandardInput = true,
             UseShellExecute = false,
             CreateNoWindow = true,
         };
 
         using var process = Process.Start(psi)!;
+        process.StandardInput.Close();
         var stdout = process.StandardOutput.ReadToEnd();
         var stderr = process.StandardError.ReadToEnd();
         process.WaitForExit(TimeSpan.FromSeconds(120));
