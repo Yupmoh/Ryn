@@ -118,6 +118,9 @@ internal static class Emitter
         var routerName = $"{group.TypeName}Router";
         var navigating = Find(group, CallbackKind.WebViewNavigating);
         var navigated = Find(group, CallbackKind.WebViewNavigated);
+        var domReady = Find(group, CallbackKind.WebViewDomReady);
+        var loadStateChanged = Find(group, CallbackKind.WebViewLoadStateChanged);
+        var permissionRequested = Find(group, CallbackKind.WebViewPermissionRequested);
 
         source.Append("file sealed class ").Append(routerName)
             .AppendLine(" : global::Ryn.Callbacks.IRynCallbackRouter");
@@ -139,19 +142,48 @@ internal static class Emitter
         }
         source.AppendLine("    }");
         source.AppendLine();
-        source.AppendLine("    public void OnWebViewNavigated(");
-        source.AppendLine("        global::Ryn.Core.WebViewNavigatedContext context,");
+        EmitVoidMethod(source, "OnWebViewNavigated", "global::Ryn.Core.WebViewNavigatedContext", group, navigated);
+        EmitVoidMethod(source, "OnWebViewDomReady", "global::Ryn.Core.WebViewDomReadyContext", group, domReady);
+        EmitVoidMethod(source, "OnWebViewLoadStateChanged", "global::Ryn.Core.WebViewLoadContext", group, loadStateChanged);
+        EmitPermissionMethod(source, group, permissionRequested);
+        source.AppendLine("}");
+    }
+
+    private static void EmitVoidMethod(StringBuilder source, string methodName, string contextType,
+        CallbackGroup group, CallbackInfo? callback)
+    {
+        source.Append("    public void ").Append(methodName).AppendLine("(");
+        source.AppendLine("        ").Append(contextType).AppendLine(" context,");
         source.AppendLine("        global::System.IServiceProvider services)");
         source.AppendLine("    {");
-        if (navigated is { } navigatedCallback)
+        if (callback is { } callbackInfo)
         {
             source.Append("        ")
-                .Append(InvocationTarget(group, navigatedCallback))
-                .Append(".@").Append(navigatedCallback.MethodName)
+                .Append(InvocationTarget(group, callbackInfo))
+                .Append(".@").Append(callbackInfo.MethodName)
                 .AppendLine("(context);");
         }
         source.AppendLine("    }");
-        source.AppendLine("}");
+    }
+
+    private static void EmitPermissionMethod(StringBuilder source, CallbackGroup group, CallbackInfo? callback)
+    {
+        source.AppendLine("    public global::Ryn.Core.WebViewPermissionDecision OnWebViewPermissionRequested(");
+        source.AppendLine("        global::Ryn.Core.WebViewPermissionContext context,");
+        source.AppendLine("        global::System.IServiceProvider services)");
+        source.AppendLine("    {");
+        if (callback is { } callbackInfo)
+        {
+            source.Append("        return ")
+                .Append(InvocationTarget(group, callbackInfo))
+                .Append(".@").Append(callbackInfo.MethodName)
+                .AppendLine("(context);");
+        }
+        else
+        {
+            source.AppendLine("        return global::Ryn.Core.WebViewPermissionDecision.Grant;");
+        }
+        source.AppendLine("    }");
     }
 
     private static void EmitRegistrationExtension(StringBuilder source, CallbackGroup group)
@@ -207,6 +239,9 @@ internal static class Emitter
     {
         CallbackKind.WebViewNavigating => "WebViewNavigating",
         CallbackKind.WebViewNavigated => "WebViewNavigated",
+        CallbackKind.WebViewDomReady => "WebViewDomReady",
+        CallbackKind.WebViewLoadStateChanged => "WebViewLoadStateChanged",
+        CallbackKind.WebViewPermissionRequested => "WebViewPermissionRequested",
         _ => "Unknown",
     };
 
@@ -214,6 +249,9 @@ internal static class Emitter
     {
         CallbackKind.WebViewNavigating => "Ryn.Core.WebViewNavigatingContext",
         CallbackKind.WebViewNavigated => "Ryn.Core.WebViewNavigatedContext",
+        CallbackKind.WebViewDomReady => "Ryn.Core.WebViewDomReadyContext",
+        CallbackKind.WebViewLoadStateChanged => "Ryn.Core.WebViewLoadContext",
+        CallbackKind.WebViewPermissionRequested => "Ryn.Core.WebViewPermissionContext",
         _ => "a supported callback context",
     };
 
@@ -221,6 +259,10 @@ internal static class Emitter
     {
         CallbackKind.WebViewNavigating => "Ryn.Core.NavigationDecision",
         CallbackKind.WebViewNavigated => "void",
+        CallbackKind.WebViewDomReady => "void",
+        CallbackKind.WebViewLoadStateChanged => "void",
+        CallbackKind.WebViewPermissionRequested => "Ryn.Core.WebViewPermissionDecision",
         _ => "a supported callback return type",
     };
+
 }

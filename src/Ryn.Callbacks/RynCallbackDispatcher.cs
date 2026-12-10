@@ -32,4 +32,30 @@ public sealed class RynCallbackDispatcher
         for (var i = 0; i < _routers.Length; i++)
             _routers[i].OnWebViewNavigated(context, _services);
     }
+
+    /// <summary>Invokes all dom-ready callbacks.</summary>
+    public void DispatchWebViewDomReady(WebViewDomReadyContext context)
+    {
+        for (var i = 0; i < _routers.Length; i++)
+            _routers[i].OnWebViewDomReady(context, _services);
+    }
+
+    /// <summary>Invokes all load-state callbacks.</summary>
+    public void DispatchWebViewLoadStateChanged(WebViewLoadContext context)
+    {
+        for (var i = 0; i < _routers.Length; i++)
+            _routers[i].OnWebViewLoadStateChanged(context, _services);
+    }
+
+    /// <summary>Invokes permission callbacks until one denies (deny wins, fail closed).</summary>
+    public WebViewPermissionDecision DispatchWebViewPermissionRequested(WebViewPermissionContext context)
+    {
+        for (var i = 0; i < _routers.Length; i++)
+        {
+            if (_routers[i].OnWebViewPermissionRequested(context, _services) == WebViewPermissionDecision.Deny)
+                return WebViewPermissionDecision.Deny;
+        }
+
+        return WebViewPermissionDecision.Grant;
+    }
 }

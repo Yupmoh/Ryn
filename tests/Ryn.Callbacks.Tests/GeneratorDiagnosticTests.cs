@@ -93,6 +93,87 @@ public sealed class GeneratorDiagnosticTests
             d.Id == "RYNCB007" && d.Severity == DiagnosticSeverity.Error);
     }
 
+    [Fact]
+    public void PermissionCallback_WrongReturnType_ReportsRYNCB006()
+    {
+        var diagnostics = Run("""
+            using Ryn.Callbacks;
+            using Ryn.Core;
+            namespace TestApp;
+
+            public static class Callbacks
+            {
+                [RynCallback(RynCallbackKind.WebViewPermissionRequested)]
+                public static void OnPermission(WebViewPermissionContext context) { }
+            }
+            """);
+
+        diagnostics.Should().Contain(d =>
+            d.Id == "RYNCB006" && d.Severity == DiagnosticSeverity.Error);
+    }
+
+    [Fact]
+    public void PermissionCallback_WrongContextParameter_ReportsRYNCB005()
+    {
+        var diagnostics = Run("""
+            using Ryn.Callbacks;
+            using Ryn.Core;
+            namespace TestApp;
+
+            public static class Callbacks
+            {
+                [RynCallback(RynCallbackKind.WebViewPermissionRequested)]
+                public static WebViewPermissionDecision OnPermission(WebViewLoadContext context) =>
+                    WebViewPermissionDecision.Grant;
+            }
+            """);
+
+        diagnostics.Should().Contain(d =>
+            d.Id == "RYNCB005" && d.Severity == DiagnosticSeverity.Error);
+    }
+
+    [Fact]
+    public void LoadCallback_WrongContextParameter_ReportsRYNCB005()
+    {
+        var diagnostics = Run("""
+            using Ryn.Callbacks;
+            using Ryn.Core;
+            namespace TestApp;
+
+            public static class Callbacks
+            {
+                [RynCallback(RynCallbackKind.WebViewLoadStateChanged)]
+                public static void OnLoad(WebViewDomReadyContext context) { }
+            }
+            """);
+
+        diagnostics.Should().Contain(d =>
+            d.Id == "RYNCB005" && d.Severity == DiagnosticSeverity.Error);
+    }
+
+    [Fact]
+    public void DomReadyAndPermissionCallbacks_AreAcceptedWithoutDiagnostics()
+    {
+        var diagnostics = Run("""
+            using Ryn.Callbacks;
+            using Ryn.Core;
+            namespace TestApp;
+
+            public static class Callbacks
+            {
+                [RynCallback(RynCallbackKind.WebViewDomReady)]
+                public static void OnDomReady(WebViewDomReadyContext context) { }
+
+                [RynCallback(RynCallbackKind.WebViewPermissionRequested)]
+                public static WebViewPermissionDecision OnPermission(WebViewPermissionContext context) =>
+                    WebViewPermissionDecision.Grant;
+            }
+            """);
+
+        diagnostics.Should().NotContain(d =>
+            d.Severity == DiagnosticSeverity.Error);
+    }
+
     private static Diagnostic[] Run(string source)
     {
         var syntaxTree = CSharpSyntaxTree.ParseText(source);

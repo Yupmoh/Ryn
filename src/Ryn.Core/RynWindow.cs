@@ -26,6 +26,9 @@ public sealed unsafe class RynWindow : IRynWindow, IDisposable
     private CommandDispatchHandler? _commandHandler;
     private WebViewNavigatingHandler? _webViewNavigatingHandler;
     private WebViewNavigatedHandler? _webViewNavigatedHandler;
+    private WebViewDomReadyHandler? _webviewDomReadyHandler;
+    private WebViewLoadHandler? _webviewLoadHandler;
+    private WebViewPermissionHandler? _webviewPermissionHandler;
 
     private volatile string _cachedTitle;
     private int _cachedWidth;
@@ -124,6 +127,9 @@ public sealed unsafe class RynWindow : IRynWindow, IDisposable
     internal void SetCommandHandler(CommandDispatchHandler handler) => _commandHandler = handler;
     internal void SetWebViewNavigatingHandler(WebViewNavigatingHandler handler) => _webViewNavigatingHandler = handler;
     internal void SetWebViewNavigatedHandler(WebViewNavigatedHandler handler) => _webViewNavigatedHandler = handler;
+    internal void SetWebViewDomReadyHandler(WebViewDomReadyHandler handler) => _webviewDomReadyHandler = handler;
+    internal void SetWebViewLoadHandler(WebViewLoadHandler handler) => _webviewLoadHandler = handler;
+    internal void SetWebViewPermissionHandler(WebViewPermissionHandler handler) => _webviewPermissionHandler = handler;
 
     /// <summary>Completes the window's close signal so <see cref="WaitForCloseAsync"/> awaiters unblock. Used
     /// by the host's OnFinish/startup-failure paths to defensively release a still-open waiter.</summary>
@@ -518,6 +524,9 @@ public sealed unsafe class RynWindow : IRynWindow, IDisposable
         if (_commandHandler is not null) _rynWebView.SetCommandHandler(_commandHandler);
         if (_webViewNavigatingHandler is not null) _rynWebView.SetWebViewNavigatingHandler(_webViewNavigatingHandler);
         if (_webViewNavigatedHandler is not null) _rynWebView.SetWebViewNavigatedHandler(_webViewNavigatedHandler);
+        if (_webviewDomReadyHandler is not null) _rynWebView.SetWebViewDomReadyHandler(_webviewDomReadyHandler);
+        if (_webviewLoadHandler is not null) _rynWebView.SetWebViewLoadHandler(_webviewLoadHandler);
+        if (_webviewPermissionHandler is not null) _rynWebView.SetWebViewPermissionHandler(_webviewPermissionHandler);
         if (_options.AllowedOrigins.Count > 0) _rynWebView.SetAllowedOrigins(_options.AllowedOrigins.ToList());
         else if (_options.Url is not null) _rynWebView.SetAllowedOrigins([_options.Url.GetLeftPart(UriPartial.Authority)]);
         if (_options.DevTools) _rynWebView.InjectConsoleForwardScript();

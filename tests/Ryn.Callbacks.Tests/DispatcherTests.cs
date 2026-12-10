@@ -15,6 +15,18 @@ public sealed class DispatcherTests
     private static readonly WebViewNavigatedContext NavigatedContext = new(
         new Uri("https://example.test/next"));
 
+    private static readonly WebViewDomReadyContext DomReadyContext = new(Window: null);
+
+    private static readonly WebViewLoadContext LoadContext = new(
+        Window: null,
+        Started: true,
+        Url: new Uri("https://example.test/next"));
+
+    private static readonly WebViewPermissionContext PermissionContext = new(
+        Window: null,
+        Permission: WebViewPermissionKind.Geolocation,
+        Origin: new Uri("https://example.test"));
+
     private static readonly IServiceProvider EmptyServices = new EmptyServiceProvider();
 
     [Fact]
@@ -76,9 +88,75 @@ public sealed class DispatcherTests
         return new RynCallbackDispatcher(routers, EmptyServices);
     }
 
+    [Fact]
+    public void DispatchWebViewDomReady_InvokesEveryRouterInRegistrationOrder()
+    {
+        var calls = new List<string>();
+        var dispatcher = CreateDispatcher(
+            new RecordingRouter(domReady: _ => calls.Add("first")),
+            new RecordingRouter(domReady: _ => calls.Add("second")));
+
+        dispatcher.DispatchWebViewDomReady(DomReadyContext);
+
+        calls.Should().Equal("first", "second");
+    }
+
+    [Fact]
+    public void DispatchWebViewLoadStateChanged_InvokesEveryRouterInRegistrationOrder()
+    {
+        var calls = new List<string>();
+        var dispatcher = CreateDispatcher(
+            new RecordingRouter(load: _ => calls.Add("first")),
+            new RecordingRouter(load: _ => calls.Add("second")));
+
+        dispatcher.DispatchWebViewLoadStateChanged(LoadContext);
+
+        calls.Should().Equal("first", "second");
+    }
+
+    [Fact]
+    public void DispatchWebViewPermissionRequested_NoRouters_Grants()
+    {
+        var dispatcher = CreateDispatcher();
+
+        var decision = dispatcher.DispatchWebViewPermissionRequested(PermissionContext);
+
+        decision.Should().Be(WebViewPermissionDecision.Grant);
+    }
+
+    [Fact]
+    public void DispatchWebViewPermissionRequested_DenyShortCircuitsRemainingRouters()
+    {
+        var calls = new List<string>();
+        var dispatcher = CreateDispatcher(
+            new RecordingRouter(permission: _ => { calls.Add("first"); return WebViewPermissionDecision.Grant; }),
+            new RecordingRouter(permission: _ => { calls.Add("deny"); return WebViewPermissionDecision.Deny; }),
+            new RecordingRouter(permission: _ => { calls.Add("unreachable"); return WebViewPermissionDecision.Grant; }));
+
+        var decision = dispatcher.DispatchWebViewPermissionRequested(PermissionContext);
+
+        decision.Should().Be(WebViewPermissionDecision.Deny);
+        calls.Should().Equal("first", "deny");
+    }
+
+    [Fact]
+    public void DispatchWebViewPermissionRequested_AllGrant_Grants()
+    {
+        var dispatcher = CreateDispatcher(
+            new RecordingRouter(permission: _ => WebViewPermissionDecision.Grant),
+            new RecordingRouter(permission: _ => WebViewPermissionDecision.Grant));
+
+        var decision = dispatcher.DispatchWebViewPermissionRequested(PermissionContext);
+
+        decision.Should().Be(WebViewPermissionDecision.Grant);
+    }
+
     private sealed class RecordingRouter(
         Func<WebViewNavigatingContext, NavigationDecision>? navigating = null,
-        Action<WebViewNavigatedContext>? navigated = null) : IRynCallbackRouter
+        Action<WebViewNavigatedContext>? navigated = null,
+        Action<WebViewDomReadyContext>? domReady = null,
+        Action<WebViewLoadContext>? load = null,
+        Func<WebViewPermissionContext, WebViewPermissionDecision>? permission = null) : IRynCallbackRouter
     {
         public NavigationDecision OnWebViewNavigating(
             WebViewNavigatingContext context,
@@ -87,6 +165,18 @@ public sealed class DispatcherTests
         public void OnWebViewNavigated(
             WebViewNavigatedContext context,
             IServiceProvider _) => navigated?.Invoke(context);
+
+        public void OnWebViewDomReady(
+            WebViewDomReadyContext context,
+            IServiceProvider _) => domReady?.Invoke(context);
+
+        public void OnWebViewLoadStateChanged(
+            WebViewLoadContext context,
+            IServiceProvider _) => load?.Invoke(context);
+
+        public WebViewPermissionDecision OnWebViewPermissionRequested(
+            WebViewPermissionContext context,
+            IServiceProvider _) => permission?.Invoke(context) ?? WebViewPermissionDecision.Grant;
     }
 
     private sealed class EmptyServiceProvider : IServiceProvider

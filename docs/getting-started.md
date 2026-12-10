@@ -362,6 +362,33 @@ Register the dispatcher and generated handler group with DI:
 
 `WebViewNavigating` handlers run synchronously because the native webview needs the decision before navigation continues. Handler groups run in registration order and the first `Block` decision stops dispatch. `WebViewNavigated` notifies every registered group after navigation completes.
 
+### Observe webview lifecycle and decide permissions
+
+The same callback surface also covers the webview's lifecycle: DOM readiness, main-frame load start/finish (each with the URL), and page permission requests (camera, microphone, geolocation, notifications, …). Every context carries the `Window` that fired it, so one handler group can serve all windows.
+
+```csharp
+public static class LifecycleCallbacks
+{
+    [RynCallback(RynCallbackKind.WebViewDomReady)]
+    public static void OnDomReady(WebViewDomReadyContext context) =>
+        Console.WriteLine($"DOM ready in window {context.Window?.Id}");
+
+    [RynCallback(RynCallbackKind.WebViewLoadStateChanged)]
+    public static void OnLoad(WebViewLoadContext context) =>
+        Console.WriteLine($"{(context.Started ? "Load started" : "Load finished")}: {context.Url}");
+
+    [RynCallback(RynCallbackKind.WebViewPermissionRequested)]
+    public static WebViewPermissionDecision OnPermission(WebViewPermissionContext context) =>
+        context.Permission.HasFlag(WebViewPermissionKind.Geolocation)
+            ? WebViewPermissionDecision.Grant
+            : WebViewPermissionDecision.Deny;
+}
+```
+
+Permission callbacks run synchronously on the window's UI thread (the native engine needs the answer before the request returns) and get the permission type and the requesting origin; the first `Deny` stops dispatch, and a thrown exception denies the request (fail closed). **Without any registered permission handler the engine's own default applies, which on all three backends is to deny silently**: WKWebView, WebView2, and WebKitGTK all fall through saucer's permission hook to a deny, so a page calling `getUserMedia` sees `NotAllowedError`. Registering a handler makes your app the prompt; on macOS the in-page grant still requires the OS-level camera/microphone permission for your app (the standard TCC dialog), which WebKit asks only after the page decision is granted.
+
+The load-started URL is the one the engine was asked to load (from the pre-navigation callback); at load-finished it is the committed URL. `WebViewDomReady` fires once per main-frame document when its DOM can run scripts.
+
 ## 6. Use a Plugin
 
 Ryn includes built-in plugins for common native operations. Here is how to add the Clipboard plugin.

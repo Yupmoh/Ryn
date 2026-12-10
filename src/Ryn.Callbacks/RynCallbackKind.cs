@@ -8,4 +8,13 @@ public enum RynCallbackKind
 
     /// <summary>Runs after a webview navigation completes.</summary>
     WebViewNavigated,
+
+    /// <summary>Runs when a webview's DOM becomes ready.</summary>
+    WebViewDomReady,
+
+    /// <summary>Runs when a webview main-frame load starts or finishes.</summary>
+    WebViewLoadStateChanged,
+
+    /// <summary>Runs when a page requests a permission (camera, geolocation, …) and must decide it synchronously.</summary>
+    WebViewPermissionRequested,
 }

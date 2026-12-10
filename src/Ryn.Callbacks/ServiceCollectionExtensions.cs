@@ -13,6 +13,12 @@ public static class RynCallbackServiceCollectionExtensions
             sp.GetRequiredService<RynCallbackDispatcher>().DispatchWebViewNavigating);
         services.AddSingleton<WebViewNavigatedHandler>(sp =>
             sp.GetRequiredService<RynCallbackDispatcher>().DispatchWebViewNavigated);
+        services.AddSingleton<WebViewDomReadyHandler>(sp =>
+            sp.GetRequiredService<RynCallbackDispatcher>().DispatchWebViewDomReady);
+        services.AddSingleton<WebViewLoadHandler>(sp =>
+            sp.GetRequiredService<RynCallbackDispatcher>().DispatchWebViewLoadStateChanged);
+        services.AddSingleton<WebViewPermissionHandler>(sp =>
+            sp.GetRequiredService<RynCallbackDispatcher>().DispatchWebViewPermissionRequested);
         return services;
     }
 }

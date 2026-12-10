@@ -222,6 +222,14 @@ public sealed class RynWebView : IRynWebView, Internal.ILocalServerHost, IDispos
     private CommandDispatchHandler? _commandHandler;
     private WebViewNavigatingHandler? _webViewNavigatingHandler;
     private WebViewNavigatedHandler? _webViewNavigatedHandler;
+    private WebViewDomReadyHandler? _webviewDomReadyHandler;
+    private WebViewLoadHandler? _webviewLoadHandler;
+    private WebViewPermissionHandler? _webviewPermissionHandler;
+
+    // The URL the engine was most recently asked to load (from the pre-navigation callback). Native load
+    // events carry no URL of their own, and at load-start the engine's current URL can still be the previous
+    // page (WKWebView updates its URL only at commit), so started reports this instead.
+    private Uri? _lastRequestedUrl;
 
     // The window that owns this webview, stamped onto each IPC dispatch as the ambient "current window" so
     // window.* commands act on the originating window rather than always on the main window. Null for a webview
@@ -267,15 +275,18 @@ public sealed class RynWebView : IRynWebView, Internal.ILocalServerHost, IDispos
         _selfHandle = (nint)NativeCallbackHelper.Alloc(this);
 
         RegisterAppScheme();
-        RegisterNavigationCallbacks();
+        RegisterWebViewCallbacks();
         InjectBridgeScript();
     }
 
     internal void SetCommandHandler(CommandDispatchHandler handler) => _commandHandler = handler;
     internal void SetWebViewNavigatingHandler(WebViewNavigatingHandler handler) => _webViewNavigatingHandler = handler;
     internal void SetWebViewNavigatedHandler(WebViewNavigatedHandler handler) => _webViewNavigatedHandler = handler;
+    internal void SetWebViewDomReadyHandler(WebViewDomReadyHandler handler) => _webviewDomReadyHandler = handler;
+    internal void SetWebViewLoadHandler(WebViewLoadHandler handler) => _webviewLoadHandler = handler;
+    internal void SetWebViewPermissionHandler(WebViewPermissionHandler handler) => _webviewPermissionHandler = handler;
 
-    private unsafe void RegisterNavigationCallbacks()
+    private unsafe void RegisterWebViewCallbacks()
     {
         var webview = (saucer_webview*)_webview;
         Saucer.saucer_webview_on(
@@ -288,6 +299,24 @@ public sealed class RynWebView : IRynWebView, Internal.ILocalServerHost, IDispos
             webview,
             saucer_webview_event.SAUCER_WEBVIEW_EVENT_NAVIGATED,
             (void*)(delegate* unmanaged[Cdecl]<saucer_webview*, saucer_url*, void*, void>)&OnWebViewNavigated,
+            1,
+            (void*)_selfHandle);
+        Saucer.saucer_webview_on(
+            webview,
+            saucer_webview_event.SAUCER_WEBVIEW_EVENT_DOM_READY,
+            (void*)(delegate* unmanaged[Cdecl]<saucer_webview*, void*, void>)&OnWebViewDomReady,
+            1,
+            (void*)_selfHandle);
+        Saucer.saucer_webview_on(
+            webview,
+            saucer_webview_event.SAUCER_WEBVIEW_EVENT_LOAD,
+            (void*)(delegate* unmanaged[Cdecl]<saucer_webview*, saucer_state, void*, void>)&OnWebViewLoadStateChanged,
+            1,
+            (void*)_selfHandle);
+        Saucer.saucer_webview_on(
+            webview,
+            saucer_webview_event.SAUCER_WEBVIEW_EVENT_PERMISSION,
+            (void*)(delegate* unmanaged[Cdecl]<saucer_webview*, saucer_permission_request*, void*, saucer_status>)&OnWebViewPermissionRequested,
             1,
             (void*)_selfHandle);
     }
@@ -317,6 +346,9 @@ public sealed class RynWebView : IRynWebView, Internal.ILocalServerHost, IDispos
                     Saucer.saucer_navigation_new_window(nativeNavigation) != 0,
                     Saucer.saucer_navigation_redirection(nativeNavigation) != 0,
                     Saucer.saucer_navigation_user_initiated(nativeNavigation) != 0);
+                // Load-started has no URL of its own and the engine's URL may still show the previous page,
+                // so remember what was asked for here (always fires before the load-started event).
+                NativeCallbackHelper.Resolve<RynWebView>(callbackData)._lastRequestedUrl = url;
                 var handler = NativeCallbackHelper.Resolve<RynWebView>(callbackData)._webViewNavigatingHandler;
                 return handler?.Invoke(context) == NavigationDecision.Block
                     ? saucer_policy.SAUCER_POLICY_BLOCK
@@ -341,6 +373,121 @@ public sealed class RynWebView : IRynWebView, Internal.ILocalServerHost, IDispos
                 new Uri(SaucerStringReader.ReadUrlString((saucer_url*)urlData), UriKind.Absolute));
             NativeCallbackHelper.Resolve<RynWebView>(callbackData)._webViewNavigatedHandler?.Invoke(context);
         });
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static unsafe void OnWebViewDomReady(
+        saucer_webview* webview,
+        void* userdata)
+    {
+        var callbackData = (nint)userdata;
+        NativeGuard.Invoke(nameof(OnWebViewDomReady), () =>
+        {
+            if (callbackData == 0)
+                return;
+
+            var self = NativeCallbackHelper.Resolve<RynWebView>(callbackData);
+            self._webviewDomReadyHandler?.Invoke(new WebViewDomReadyContext(self._owningWindow));
+        });
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static unsafe void OnWebViewLoadStateChanged(
+        saucer_webview* webview,
+        saucer_state loadState,
+        void* userdata)
+    {
+        var callbackData = (nint)userdata;
+        NativeGuard.Invoke(nameof(OnWebViewLoadStateChanged), () =>
+        {
+            if (callbackData == 0)
+                return;
+
+            var self = NativeCallbackHelper.Resolve<RynWebView>(callbackData);
+            var started = loadState == saucer_state.SAUCER_STATE_STARTED;
+            var url = started
+                ? Interlocked.Exchange(ref self._lastRequestedUrl, null) ?? self.TryReadCurrentUrl()
+                : self.TryReadCurrentUrl() ?? self._lastRequestedUrl;
+            if (url is null)
+                return;
+
+            self._webviewLoadHandler?.Invoke(new WebViewLoadContext(self._owningWindow, started, url));
+        });
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static unsafe saucer_status OnWebViewPermissionRequested(
+        saucer_webview* webview,
+        saucer_permission_request* request,
+        void* userdata)
+    {
+        // Saucer's engine backends all deny a permission request that nobody decides (each backend's
+        // request destructor ends in a deny), so with no registered handler we return unhandled and
+        // preserve today's silently-denied behavior. With a handler we decide synchronously: the
+        // engine needs the answer before this callback returns, and accept() consumes the request
+        // so its lifetime ending with the callback is then a no-op. On any failure the guard's
+        // default is unhandled = engine default = deny (fail closed).
+        var requestData = (nint)request;
+        var callbackData = (nint)userdata;
+        return NativeGuard.Invoke(
+            nameof(OnWebViewPermissionRequested),
+            saucer_status.SAUCER_STATE_UNHANDLED,
+            () =>
+            {
+                if (requestData == 0 || callbackData == 0)
+                    return saucer_status.SAUCER_STATE_UNHANDLED;
+
+                var self = NativeCallbackHelper.Resolve<RynWebView>(callbackData);
+                var handler = self._webviewPermissionHandler;
+                if (handler is null)
+                    return saucer_status.SAUCER_STATE_UNHANDLED;
+
+                var nativeRequest = (saucer_permission_request*)requestData;
+                var permission = (WebViewPermissionKind)Saucer.saucer_permission_request_type(nativeRequest);
+                var origin = ReadPermissionOrigin(nativeRequest);
+                var decision = handler(new WebViewPermissionContext(self._owningWindow, permission, origin));
+
+                Saucer.saucer_permission_request_accept(nativeRequest, decision == WebViewPermissionDecision.Grant ? (byte)1 : (byte)0);
+                return saucer_status.SAUCER_STATE_HANDLED;
+            });
+    }
+
+    /// <summary>Reads the origin of a permission request and frees the returned URL (owned by the caller).</summary>
+    private static unsafe Uri? ReadPermissionOrigin(saucer_permission_request* request)
+    {
+        var url = Saucer.saucer_permission_request_url(request);
+        if (url == null)
+            return null;
+        try
+        {
+            var full = SaucerStringReader.ReadUrlString(url);
+            return Uri.TryCreate(full, UriKind.Absolute, out var parsed)
+                ? new Uri(parsed.GetLeftPart(UriPartial.Authority))
+                : null;
+        }
+        finally
+        {
+            Saucer.saucer_url_free(url);
+        }
+    }
+
+    /// <summary>Reads the webview's current URL, freeing the returned <c>saucer_url</c> (owned by the caller).</summary>
+    private unsafe Uri? TryReadCurrentUrl()
+    {
+        if (_disposed || _webview == 0)
+            return null;
+        var url = Saucer.saucer_webview_url((saucer_webview*)_webview);
+        if (url == null)
+            return null;
+        try
+        {
+            var full = SaucerStringReader.ReadUrlString(url);
+            return Uri.TryCreate(full, UriKind.Absolute, out var parsed) ? parsed : null;
+        }
+        finally
+        {
+            Saucer.saucer_url_free(url);
+        }
     }
 
     /// <summary>Records the window that owns this webview, so IPC commands from its page can be routed back to it.</summary>

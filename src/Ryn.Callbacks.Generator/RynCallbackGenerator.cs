@@ -16,6 +16,10 @@ public sealed class RynCallbackGenerator : IIncrementalGenerator
     private const string NavigatingContextFullName = "Ryn.Core.WebViewNavigatingContext";
     private const string NavigatedContextFullName = "Ryn.Core.WebViewNavigatedContext";
     private const string NavigationDecisionFullName = "Ryn.Core.NavigationDecision";
+    private const string DomReadyContextFullName = "Ryn.Core.WebViewDomReadyContext";
+    private const string LoadContextFullName = "Ryn.Core.WebViewLoadContext";
+    private const string PermissionContextFullName = "Ryn.Core.WebViewPermissionContext";
+    private const string PermissionDecisionFullName = "Ryn.Core.WebViewPermissionDecision";
 
     public void Initialize(IncrementalGeneratorInitializationContext context)
     {
@@ -73,6 +77,9 @@ public sealed class RynCallbackGenerator : IIncrementalGenerator
         {
             CallbackKind.WebViewNavigating => context.SemanticModel.Compilation.GetTypeByMetadataName(NavigatingContextFullName),
             CallbackKind.WebViewNavigated => context.SemanticModel.Compilation.GetTypeByMetadataName(NavigatedContextFullName),
+            CallbackKind.WebViewDomReady => context.SemanticModel.Compilation.GetTypeByMetadataName(DomReadyContextFullName),
+            CallbackKind.WebViewLoadStateChanged => context.SemanticModel.Compilation.GetTypeByMetadataName(LoadContextFullName),
+            CallbackKind.WebViewPermissionRequested => context.SemanticModel.Compilation.GetTypeByMetadataName(PermissionContextFullName),
             _ => null,
         };
 
@@ -90,6 +97,11 @@ public sealed class RynCallbackGenerator : IIncrementalGenerator
                 method.ReturnType,
                 context.SemanticModel.Compilation.GetTypeByMetadataName(NavigationDecisionFullName)),
             CallbackKind.WebViewNavigated => method.ReturnsVoid,
+            CallbackKind.WebViewDomReady => method.ReturnsVoid,
+            CallbackKind.WebViewLoadStateChanged => method.ReturnsVoid,
+            CallbackKind.WebViewPermissionRequested => IsExactType(
+                method.ReturnType,
+                context.SemanticModel.Compilation.GetTypeByMetadataName(PermissionDecisionFullName)),
             _ => false,
         };
 
@@ -182,6 +194,9 @@ public sealed class RynCallbackGenerator : IIncrementalGenerator
             {
                 "WebViewNavigating" => CallbackKind.WebViewNavigating,
                 "WebViewNavigated" => CallbackKind.WebViewNavigated,
+                "WebViewDomReady" => CallbackKind.WebViewDomReady,
+                "WebViewLoadStateChanged" => CallbackKind.WebViewLoadStateChanged,
+                "WebViewPermissionRequested" => CallbackKind.WebViewPermissionRequested,
                 _ => CallbackKind.Unknown,
             };
         }
@@ -263,6 +278,9 @@ internal enum CallbackKind
     Unknown = 0,
     WebViewNavigating,
     WebViewNavigated,
+    WebViewDomReady,
+    WebViewLoadStateChanged,
+    WebViewPermissionRequested,
 }
 
 internal enum CallbackProblem

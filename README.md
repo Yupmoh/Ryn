@@ -321,6 +321,27 @@ services.AddNavigationCallbacks();
 
 Callbacks are synchronous because Saucer requires the `WebViewNavigating` policy before its native callback returns. Multiple handler groups run in DI registration order; the first `Block` decision stops dispatch, while `WebViewNavigated` notifies every group.
 
+The same callback kinds also cover the webview lifecycle: `WebViewDomReady` (the page's DOM can run scripts), `WebViewLoadStateChanged` (main-frame load started/finished, each with the URL), and `WebViewPermissionRequested` (camera, microphone, geolocation, notifications, …, decided synchronously; every context carries the `Window` that fired it):
+
+```csharp
+public static class LifecycleCallbacks
+{
+    [RynCallback(RynCallbackKind.WebViewDomReady)]
+    public static void OnDomReady(WebViewDomReadyContext context) { }
+
+    [RynCallback(RynCallbackKind.WebViewLoadStateChanged)]
+    public static void OnLoad(WebViewLoadContext context) { }
+
+    [RynCallback(RynCallbackKind.WebViewPermissionRequested)]
+    public static WebViewPermissionDecision OnPermission(WebViewPermissionContext context) =>
+        // context.Permission is a flags set (AudioCapture, VideoCapture, Geolocation, Notifications, …);
+        // context.Origin is the requesting origin.
+        WebViewPermissionDecision.Deny;
+}
+```
+
+Without a registered permission handler the engine default applies, which on all three backends is a silent deny.
+
 ### Security with ryn.json
 
 Control what the frontend can access:

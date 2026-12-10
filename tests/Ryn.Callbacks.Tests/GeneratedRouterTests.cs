@@ -32,11 +32,77 @@ public sealed class GeneratedRouterTests
         handler.NavigatedCalls.Should().Be(1);
         handler.LastNavigatedContext.Should().Be(navigated);
     }
+
+    [Fact]
+    public void GeneratedRouter_DispatchesLifecycleAndPermissionCallbacks()
+    {
+        GeneratedCallbackHandlers.LastDomReadyContext = null;
+        GeneratedCallbackHandlers.LastLoadContext = null;
+        GeneratedCallbackHandlers.LastPermissionContext = null;
+        using var services = new ServiceCollection()
+            .AddRynCallbacks()
+            .AddGeneratedCallbackHandlers()
+            .BuildServiceProvider();
+        var dispatcher = services.GetRequiredService<RynCallbackDispatcher>();
+        var domReady = new WebViewDomReadyContext(Window: null);
+        var load = new WebViewLoadContext(Window: null, Started: true, Url: new Uri("ryn://app/index.html"));
+        var permission = new WebViewPermissionContext(
+            Window: null,
+            Permission: WebViewPermissionKind.AudioCapture | WebViewPermissionKind.VideoCapture,
+            Origin: new Uri("https://example.test"));
+
+        dispatcher.DispatchWebViewDomReady(domReady);
+        dispatcher.DispatchWebViewLoadStateChanged(load);
+        var decision = dispatcher.DispatchWebViewPermissionRequested(permission);
+
+        decision.Should().Be(WebViewPermissionDecision.Deny);
+        GeneratedCallbackHandlers.LastDomReadyContext.Should().Be(domReady);
+        GeneratedCallbackHandlers.LastLoadContext.Should().Be(load);
+        GeneratedCallbackHandlers.LastPermissionContext.Should().Be(permission);
+        GeneratedCallbackHandlers.LastPermissionContext.Should().NotBeNull();
+        GeneratedCallbackHandlers.LastPermissionContext!.Value.Permission
+            .Should().HaveFlag(WebViewPermissionKind.AudioCapture)
+            .And.HaveFlag(WebViewPermissionKind.VideoCapture);
+        GeneratedCallbackHandlers.LastPermissionContext!.Value.Origin.Should().Be(permission.Origin);
+    }
+
+    [Fact]
+    public void AddRynCallbacks_RegistersDispatcherHandlerDelegates()
+    {
+        using var services = new ServiceCollection()
+            .AddRynCallbacks()
+            .AddGeneratedCallbackHandlers()
+            .BuildServiceProvider();
+
+        var domReady = services.GetRequiredService<WebViewDomReadyHandler>();
+        var load = services.GetRequiredService<WebViewLoadHandler>();
+        var permission = services.GetRequiredService<WebViewPermissionHandler>();
+
+        var context = new WebViewDomReadyContext(Window: null);
+        domReady(context);
+        GeneratedCallbackHandlers.LastDomReadyContext.Should().Be(context);
+
+        var loadContext = new WebViewLoadContext(Window: null, Started: false, Url: new Uri("ryn://app/"));
+        load(loadContext);
+        GeneratedCallbackHandlers.LastLoadContext.Should().Be(loadContext);
+
+        var permissionContext = new WebViewPermissionContext(
+            Window: null,
+            Permission: WebViewPermissionKind.Geolocation,
+            Origin: new Uri("https://example.test"));
+        permission(permissionContext).Should().Be(WebViewPermissionDecision.Deny);
+    }
 }
 
 internal sealed class GeneratedCallbackHandlers
 {
     internal static WebViewNavigatingContext? LastNavigatingContext { get; set; }
+
+    internal static WebViewDomReadyContext? LastDomReadyContext { get; set; }
+
+    internal static WebViewLoadContext? LastLoadContext { get; set; }
+
+    internal static WebViewPermissionContext? LastPermissionContext { get; set; }
 
     internal int NavigatedCalls { get; private set; }
 
@@ -54,5 +120,18 @@ internal sealed class GeneratedCallbackHandlers
     {
         NavigatedCalls++;
         LastNavigatedContext = context;
+    }
+
+    [RynCallback(RynCallbackKind.WebViewDomReady)]
+    internal static void OnDomReady(WebViewDomReadyContext context) => LastDomReadyContext = context;
+
+    [RynCallback(RynCallbackKind.WebViewLoadStateChanged)]
+    internal static void OnLoadStateChanged(WebViewLoadContext context) => LastLoadContext = context;
+
+    [RynCallback(RynCallbackKind.WebViewPermissionRequested)]
+    internal static WebViewPermissionDecision OnPermissionRequested(WebViewPermissionContext context)
+    {
+        LastPermissionContext = context;
+        return WebViewPermissionDecision.Deny;
     }
 }
