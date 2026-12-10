@@ -34,8 +34,12 @@
          no test code changes are needed. See CONTRIBUTING.md ("Test dependencies"). -->
     <PackageVersion Include="FluentAssertions" Version="7.2.0" />
     <!-- Real JSON Schema validator (draft 2020-12) used by RynJsonSchemaTests to validate the
-         published ryn.schema.json against every ryn.json in the repo. -->
-    <PackageVersion Include="JsonSchema.Net" Version="9.7.1" />
+         published ryn.schema.json against every ryn.json in the repo. Pinned to the last MIT release
+         (8.0.5): from 9.0.0 the json-everything binaries ship under the Open Source Maintenance Fee
+         EULA, which charges revenue-generating users, the same gray zone as FluentAssertions 8.
+         Its MIT dependencies (JsonPointer.Net, Json.More.Net, Humanizer.Core) resolve to their
+         lowest matching versions. See CONTRIBUTING.md ("Test dependencies"). -->
+    <PackageVersion Include="JsonSchema.Net" Version="8.0.5" />
     <PackageVersion Include="Verify.Xunit" Version="31.12.5" />
   </ItemGroup>
 

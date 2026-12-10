@@ -45,6 +45,10 @@ updates:
       # FluentAssertions 8.x relicensed to the Xceed commercial license. Stay on the last
       # Apache-2.0 line (7.x); ignore all updates so it is never bumped past the pinned 7.2.0.
       - dependency-name: "FluentAssertions"
+      # JsonSchema.Net 9.x ships its binaries under the json-everything Open Source Maintenance Fee
+      # EULA (a fee for revenue-generating users). Stay on the last MIT line (8.x).
+      - dependency-name: "JsonSchema.Net"
+        versions: [">= 9.0.0"]
       # Microsoft.CodeAnalysis.CSharp: the IPC source generator references it with no explicit version, so this
       # is the floor that decides the minimum Roslyn (and thus SDK/IDE) able to load the generator. Keep it low
       # for broad compatibility; do not bump. (Dependabot PRs #17/#19 were closed for exactly this reason.)

@@ -82,6 +82,14 @@ If you prefer a fully MIT-licensed, drop-in alternative, the
 `PackageReference Include="FluentAssertions"` IDs in the seven test `.csproj` files. Either way,
 do not bump FluentAssertions back to 8.x without revisiting this licensing note.
 
+`RynJsonSchemaTests` validates `ryn.json` files with
+[JsonSchema.Net](https://www.nuget.org/packages/JsonSchema.Net), **pinned to `8.0.5`**, the last
+MIT release. From 9.0.0 the json-everything binaries ship under the Open Source Maintenance Fee
+EULA, which charges revenue-generating users, the same gray zone as FluentAssertions 8.x. Its
+dependencies (JsonPointer.Net, Json.More.Net, Humanizer.Core) are MIT as well. Do not bump it to
+9.x without revisiting this note. Like every test dependency it is referenced only by a test
+project (`IsPackable=false`) and never ships in a Ryn package.
+
 ## Reporting bugs
 
 Open an issue with: what you did, what you expected, what happened, your OS, and
