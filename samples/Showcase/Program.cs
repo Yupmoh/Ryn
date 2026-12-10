@@ -726,12 +726,16 @@ internal static class Program
           }
 
           // Plugin self-test (run with --plugin-selftest; results land in the host log via the
-          // console bridge).
+          // console bridge). Quits the app when done.
           async function runPluginSelfTest() {
             try {
               await invoke('store.set', { key: 'selftest', value: { ran: true } });
               var got = await invoke('store.get', { key: 'selftest' });
               console.log('SELFTEST store.set/get OK ' + JSON.stringify(got));
+              var missing;
+              try { missing = JSON.stringify(await invoke('store.get', { key: 'selftestMissing' })); }
+              catch (e) { missing = 'threw ' + (e && e.message ? e.message : String(e)); }
+              console.log('SELFTEST store.get missing=' + missing);
               var change = null;
               window.__ryn.on('store.change', function(c) { change = c; });
               await invoke('store.set', { key: 'selftest', value: { ran: 'twice' } });
@@ -743,10 +747,19 @@ internal static class Program
               var repo = {};
               try { repo = JSON.parse(res.body.text); } catch (e) {}
               console.log('SELFTEST http.fetch status=' + res.status + ' repo=' + repo.full_name);
+              var denied = false;
+              try { await invoke('http.fetch', { url: 'https://example.com/' }); } catch (e) { denied = true; }
+              console.log('SELFTEST http.fetch out-of-scope denied=' + denied);
+              // A write immediately before quitting: it must reach disk through the exit flush, well
+              // inside the store's debounce window.
+              var exitValue = Date.now();
+              console.log('SELFTEST exitValue=' + exitValue);
               console.log('SELFTEST DONE');
+              await invoke('store.set', { key: 'selftestExit', value: exitValue });
             } catch (e) {
               console.log('SELFTEST FAILED ' + (e && e.message ? e.message : String(e)));
             }
+            await invoke('window.close', {});
           }
 
           if (rynSelfTestEnabled) runPluginSelfTest();
@@ -784,7 +797,7 @@ internal static class Program
                 services.AddRynGlobalShortcut();
                 services.AddRynWebViewPane();
                 services.AddRynStore();
-                services.AddRynHttp(http => http.AllowedScopes.Add("https://api.github.com/**"));
+                services.AddRynHttp(); // URL scopes come from ryn.json (http.urlScope)
             })
             .Build();
 
