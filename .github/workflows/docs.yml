@@ -1,36 +1,52 @@
 name: Docs
 
 # Builds the documentation site (website/, docfx) and deploys it to GitHub Pages.
-# PRs only build; the deploy job runs on pushes to main. The Pages environment
-# ("github-pages") must exist once: enable GitHub Pages with source "GitHub Actions"
-# in the repository settings (Settings > Pages > Build and deployment > Source).
+# Pull requests only build; pushes to main and manual runs on main also deploy.
+# One-time setup: Settings > Pages > Build and deployment > Source: "GitHub Actions"
+# (this creates the "github-pages" environment the deploy job targets). The first
+# deploy can then be started from the Actions tab with "Run workflow" on main.
 on:
   push:
     branches: [main]
     paths:
       - "docs/**"
+      - "!docs/plan/**"
       - "website/**"
       - "src/**"
       - "README.md"
       - "SECURITY.md"
       - "packages/terminal/README.md"
+      - "assets/logo.png"
+      - ".config/dotnet-tools.json"
+      - "global.json"
+      - "Directory.Build.props"
+      - "Directory.Packages.props"
       - ".github/workflows/docs.yml"
   pull_request:
     branches: [main]
     paths:
       - "docs/**"
+      - "!docs/plan/**"
       - "website/**"
       - "src/**"
       - "README.md"
       - "SECURITY.md"
       - "packages/terminal/README.md"
+      - "assets/logo.png"
+      - ".config/dotnet-tools.json"
+      - "global.json"
+      - "Directory.Build.props"
+      - "Directory.Packages.props"
       - ".github/workflows/docs.yml"
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+# Pull requests cancel superseded runs. Runs on main share one group per ref and are never
+# cancelled, so deployments happen in push order and only the newest queued run is kept.
 concurrency:
-  group: docs-${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  group: docs-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -41,16 +57,11 @@ env:
 jobs:
   build:
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      # configure-pages reads the Pages site metadata; upload-pages-artifact stores
-      # the site tarball as a workflow artifact. Neither needs id-token here.
-      pages: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # Full history so MinVer computes package versions the same way the build
-          # workflow does while docfx builds the projects for metadata extraction.
+          # workflow does while docfx loads the projects for metadata extraction.
           fetch-depth: 0
 
       - name: Setup .NET
@@ -61,11 +72,10 @@ jobs:
           cache: true
           cache-dependency-path: Directory.Packages.props
 
-      - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
-
       # Node.js (>= 18) is preinstalled on the runner; it drives the [RynCommand]
-      # capability-reference generator inside website/tools/build.sh. docfx 2.82.0 is
-      # pinned so local and CI site builds stay in lockstep.
+      # capability-reference generator inside website/tools/build.sh. docfx is pinned in
+      # .config/dotnet-tools.json so local and CI site builds stay in lockstep, and any
+      # docfx warning fails the build.
       - name: Build site
         run: bash website/tools/build.sh
 
@@ -75,7 +85,7 @@ jobs:
           path: website/_site
 
   deploy:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     needs: build
     runs-on: ubuntu-latest
     permissions:
