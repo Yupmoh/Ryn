@@ -255,7 +255,7 @@ public sealed class CapabilityTests
         fsScope.Should().NotBeNull();
         fsScope!.AllowedPaths.Should().NotBeNull();
         fsScope.AllowedPaths!.Should().HaveCount(2);
-        fsScope.AllowedPaths![0].Should().Be(Path.GetFullPath("/tmp/workspace"));
+        fsScope.AllowedPaths![0].Should().Be(Path.GetFullPath("/tmp/workspace", AppContext.BaseDirectory));
         fsScope.AllowedPaths![1].Should().Be(Path.GetFullPath(AppContext.BaseDirectory));
         fsScope.HasPathPolicy.Should().BeTrue();
         fsScope.HasCommandPolicy.Should().BeFalse();

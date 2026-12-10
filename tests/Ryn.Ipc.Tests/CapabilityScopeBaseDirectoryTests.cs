@@ -69,7 +69,8 @@ public sealed class CapabilityScopeBaseDirectoryTests : IDisposable
         caps.GetScope("fs")!.AllowedPaths.Should().Equal(
             InApp("data"),
             Path.Combine(AppContext.BaseDirectory, "data/**").Replace('\\', '/'),
-            Path.GetFullPath("/abs/path"));
+            // On Windows "/abs/path" is drive-relative: it takes the app directory's drive, never the working directory's.
+            Path.GetFullPath("/abs/path", AppContext.BaseDirectory));
     }
 
     [Fact]
