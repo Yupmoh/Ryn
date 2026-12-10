@@ -319,9 +319,9 @@ services.AddRynCallbacks();
 services.AddNavigationCallbacks();
 ```
 
-Callbacks are synchronous because Saucer requires the `WebViewNavigating` policy before its native callback returns. Multiple handler groups run in DI registration order; the first `Block` decision stops dispatch, while `WebViewNavigated` notifies every group.
+Callbacks are synchronous because Saucer requires the `WebViewNavigating` policy before its native callback returns. Multiple handler groups run in DI registration order; the first `Block` decision stops dispatch, while `WebViewNavigated` notifies every group. A `[RynCallback]` class does nothing until its generated `Add<ClassName>()` is registered; Ryn logs a warning when `AddRynCallbacks()` finds no group at all.
 
-The same callback kinds also cover the webview lifecycle: `WebViewDomReady` (the page's DOM can run scripts), `WebViewLoadStateChanged` (main-frame load started/finished, each with the URL), and `WebViewPermissionRequested` (camera, microphone, geolocation, notifications, …, decided synchronously; every context carries the `Window` that fired it):
+The same callback kinds also cover the webview lifecycle: `WebViewDomReady` (the page's DOM can run scripts), `WebViewLoadStateChanged` (main-frame load started or finished, with the URL), and `WebViewPermissionRequested` (camera, microphone, geolocation, notifications, …, decided synchronously). Every context carries the `Window` whose webview raised it:
 
 ```csharp
 public static class LifecycleCallbacks
@@ -330,17 +330,21 @@ public static class LifecycleCallbacks
     public static void OnDomReady(WebViewDomReadyContext context) { }
 
     [RynCallback(RynCallbackKind.WebViewLoadStateChanged)]
-    public static void OnLoad(WebViewLoadContext context) { }
+    public static void OnLoad(WebViewLoadStateChangedContext context) { }
 
     [RynCallback(RynCallbackKind.WebViewPermissionRequested)]
-    public static WebViewPermissionDecision OnPermission(WebViewPermissionContext context) =>
+    public static WebViewPermissionDecision OnPermission(WebViewPermissionRequestedContext context) =>
         // context.Permission is a flags set (AudioCapture, VideoCapture, Geolocation, Notifications, …);
-        // context.Origin is the requesting origin.
+        // context.Origin is the requesting page's origin.
         WebViewPermissionDecision.Deny;
 }
 ```
 
-Without a registered permission handler the engine default applies, which on all three backends is a silent deny.
+```csharp
+services.AddLifecycleCallbacks();
+```
+
+Once a registered group declares a `WebViewPermissionRequested` callback, Ryn decides every permission request: the first `Deny` wins, a callback that throws denies, and a request is granted only when a callback grants it. Without one, the engine default applies: WKWebView and WebKitGTK deny (WebKitGTK allows pointer lock), and WebView2 shows its own prompt. On macOS, WebKit asks the system for camera and microphone access before your callback runs, and a bundled app needs `NSCameraUsageDescription` and `NSMicrophoneUsageDescription`, which `ryn bundle` doesn't write yet; see [getting started](docs/getting-started.md#observe-webview-lifecycle-and-decide-permissions).
 
 ### Security with ryn.json
 

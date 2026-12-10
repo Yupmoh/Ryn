@@ -360,11 +360,11 @@ Register the dispatcher and generated handler group with DI:
 })
 ```
 
-`WebViewNavigating` handlers run synchronously because the native webview needs the decision before navigation continues. Handler groups run in registration order and the first `Block` decision stops dispatch. `WebViewNavigated` notifies every registered group after navigation completes.
+`WebViewNavigating` handlers run synchronously because the native webview needs the decision before navigation continues. Handler groups run in registration order and the first `Block` decision stops dispatch. `WebViewNavigated` notifies every registered group after navigation completes. A `[RynCallback]` class does nothing until its generated `Add<ClassName>()` is registered; Ryn logs a warning when `AddRynCallbacks()` finds no group at all.
 
 ### Observe webview lifecycle and decide permissions
 
-The same callback surface also covers the webview's lifecycle: DOM readiness, main-frame load start/finish (each with the URL), and page permission requests (camera, microphone, geolocation, notifications, …). Every context carries the `Window` that fired it, so one handler group can serve all windows.
+The same callback surface covers the webview's lifecycle: DOM readiness, main-frame load start and finish (each with a URL), and page permission requests (camera, microphone, geolocation, notifications, …). Every context, the navigation ones included, carries the `Window` whose webview raised it, so one handler group serves all windows. All of them run synchronously on that window's UI thread.
 
 ```csharp
 public static class LifecycleCallbacks
@@ -374,20 +374,29 @@ public static class LifecycleCallbacks
         Console.WriteLine($"DOM ready in window {context.Window?.Id}");
 
     [RynCallback(RynCallbackKind.WebViewLoadStateChanged)]
-    public static void OnLoad(WebViewLoadContext context) =>
-        Console.WriteLine($"{(context.Started ? "Load started" : "Load finished")}: {context.Url}");
+    public static void OnLoad(WebViewLoadStateChangedContext context) =>
+        Console.WriteLine($"Load {context.State} in window {context.Window?.Id}: {context.Url}");
 
+    // Grant notifications to the app's own pages only; deny everything else.
     [RynCallback(RynCallbackKind.WebViewPermissionRequested)]
-    public static WebViewPermissionDecision OnPermission(WebViewPermissionContext context) =>
-        context.Permission.HasFlag(WebViewPermissionKind.Geolocation)
+    public static WebViewPermissionDecision OnPermission(WebViewPermissionRequestedContext context) =>
+        context.Permission == WebViewPermissionKind.Notifications && context.Origin?.Scheme == "ryn"
             ? WebViewPermissionDecision.Grant
             : WebViewPermissionDecision.Deny;
 }
 ```
 
-Permission callbacks run synchronously on the window's UI thread (the native engine needs the answer before the request returns) and get the permission type and the requesting origin; the first `Deny` stops dispatch, and a thrown exception denies the request (fail closed). **Without any registered permission handler the engine's own default applies, which on all three backends is to deny silently**: WKWebView, WebView2, and WebKitGTK all fall through saucer's permission hook to a deny, so a page calling `getUserMedia` sees `NotAllowedError`. Registering a handler makes your app the prompt; on macOS the in-page grant still requires the OS-level camera/microphone permission for your app (the standard TCC dialog), which WebKit asks only after the page decision is granted.
+```csharp
+services.AddLifecycleCallbacks();
+```
 
-The load-started URL is the one the engine was asked to load (from the pre-navigation callback); at load-finished it is the committed URL. `WebViewDomReady` fires once per main-frame document when its DOM can run scripts.
+A load reports `Started` with the URL the engine was asked to load, then `Finished` with the URL the webview ended up on after any redirect. `WebViewDomReady` fires once per main-frame document, when its DOM can run scripts. Where `WebViewNavigated` falls in that sequence depends on the engine: WebKitGTK raises it when each navigation commits, while on macOS it follows WKWebView's URL property, which a host-initiated load (`NavigateAsync`, the initial page) changes before `WebViewNavigating` runs and a reload doesn't change at all. Use the load callbacks when you need one start and finish per load.
+
+**Permissions.** Once a registered group declares a `WebViewPermissionRequested` callback, Ryn decides every permission request of every window: groups are asked in registration order, the first `Deny` wins, a callback that throws denies the request, and a request is granted only when a callback grants it. An engine may remember a grant for the rest of the page's life (WebKitGTK does for camera and microphone), so don't count on being asked again. Without a permission callback Ryn doesn't intercept requests and the engine default applies: WKWebView denies camera and microphone, WebKitGTK denies everything except pointer lock, and WebView2 shows its own permission prompt. `context.Origin` is the scheme, host and port of the requesting page: the frame's on Windows, the top-level page's on macOS and Linux.
+
+What reaches the callback depends on the engine. macOS WKWebView only asks about the camera and microphone (geolocation and notifications are refused without asking). WebKitGTK also asks about geolocation, notifications, screen capture, clipboard read, pointer lock and device info. WebView2 asks about the camera and the microphone as separate requests, plus geolocation, notifications, clipboard read and local fonts.
+
+**Camera and microphone on macOS.** WebKit asks macOS for the app's camera or microphone access (the TCC privacy dialog) *before* it raises the permission callback, so the callback only runs once the app holds that access. While the system dialog is open, the page's `getUserMedia` promise stays pending; if the user refuses, the page gets `NotAllowedError` and your callback never runs. A bundled app needs `NSCameraUsageDescription` and `NSMicrophoneUsageDescription` in `Contents/Info.plist` for macOS to grant that access, and a signed app (hardened runtime) also needs the `com.apple.security.device.camera` and `com.apple.security.device.audio-input` entitlements. `ryn bundle` doesn't write the two usage-description keys yet, so bundle without `--sign`, add the keys to the generated `Info.plist`, then sign the app yourself with the hardened runtime and those entitlements. An app started from a terminal (`dotnet run`) has no bundle of its own, so macOS asks on behalf of the terminal app.
 
 ## 6. Use a Plugin
 
