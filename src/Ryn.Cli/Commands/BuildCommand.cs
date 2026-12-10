@@ -63,6 +63,13 @@ internal static class BuildCommand
         var process = Process.Start(psi);
 
         process?.WaitForExit();
+        var succeeded = process?.ExitCode == 0;
+
+        // Resolve the real publish output through MSBuild so a net11.0 (or RID-published) app is not
+        // misreported as bin/Release/net10.0 (CMP-07). The query re-runs publish with the same
+        // arguments, so it must run while the staged zip still exists: without it, that re-run would
+        // rebuild the app without its embedded content (BundleCommand orders it the same way).
+        var outputDir = succeeded ? MsBuildQuery.ResolvePublishDir(dotnet, projectDir, arguments) : null;
 
         // The staged zip is a transient build input: once publish has run it is baked into the
         // assembly as a manifest resource (via Ryn.Core.targets), so remove it from the project dir
@@ -74,14 +81,10 @@ internal static class BuildCommand
             catch (UnauthorizedAccessException) { /* best-effort cleanup */ }
         }
 
-        if (process?.ExitCode == 0)
+        if (succeeded)
         {
-            // Resolve the real publish output through MSBuild so a net11.0 (or RID-published) app is
-            // not misreported as bin/Release/net10.0 (CMP-07); falls back to the legacy guess when
-            // the query is unavailable.
-            var outputDir = MsBuildQuery.ResolvePublishDir(dotnet, projectDir, arguments);
             Console.WriteLine();
-            Console.WriteLine($"  Build succeeded: {outputDir}");
+            Console.WriteLine(outputDir is null ? "  Build succeeded." : $"  Build succeeded: {outputDir}");
         }
         else
         {
