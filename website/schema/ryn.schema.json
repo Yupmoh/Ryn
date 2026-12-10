@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://yupmoh.github.io/Ryn/schema/ryn.schema.json",
   "title": "Ryn app manifest (ryn.json)",
-  "description": "Per-app IPC capability allow-list and packaging metadata for Ryn desktop apps. Full reference: https://yupmoh.github.io/Ryn/docs/capabilities.html",
+  "description": "Per-app IPC capability allow-list and packaging metadata for Ryn desktop apps. This schema is stricter than Ryn itself: at runtime unknown or misspelled keys are silently ignored, so a typo here is a real misconfiguration. Full reference: https://yupmoh.github.io/Ryn/docs/capabilities.html",
   "type": "object",
   "properties": {
     "$schema": {
@@ -38,6 +38,7 @@
     },
     "pluginObject": {
       "type": "object",
+      "description": "Fine-grained rule. An object with neither `allow` nor `deny` grants no commands; it only contributes scopes (for example shell `scopedCommands` used by terminal sessions).",
       "properties": {
         "allow": {
           "type": "array",
@@ -65,7 +66,7 @@
           "items": {
             "$ref": "#/$defs/scopedCommand"
           },
-          "description": "Argv templates for shell.execute; preferred over the legacy `commands` binary list."
+          "description": "Argv templates that bound which programs, with exactly which arguments, the shell plugin may launch (shell.execute, spawn, pty, and terminal sessions). Preferred over the legacy `commands` binary list."
         },
         "commands": {
           "type": "array",
@@ -100,7 +101,7 @@
         },
         "args": {
           "type": "array",
-          "description": "Ordered argument rules. The invocation's argv must match a scope exactly, including length.",
+          "description": "Ordered argument rules. The invocation's argv must match exactly, including length: `[]` allows no arguments. Omitting `args` allows any arguments (discouraged).",
           "items": {
             "oneOf": [
               {
@@ -127,38 +128,42 @@
     },
     "bundle": {
       "type": "object",
-      "description": "Packaging metadata read by `ryn bundle` only; it has no effect at runtime security.",
+      "description": "Packaging metadata read by `ryn bundle` only; it has no effect on runtime security.",
       "properties": {
         "identifier": {
           "type": "string",
-          "description": "Reverse-DNS app id (e.g. com.example.myapp) used by macOS and Windows bundles."
+          "description": "Reverse-DNS app id (e.g. com.example.myapp) for the macOS bundle and the Windows installer. Default: com.ryn.<project name>."
         },
         "version": {
           "type": "string",
-          "description": "Bundle version; overridden by `ryn bundle --version`."
+          "description": "Bundle version. Default: 1.0.0."
         },
         "icon": {
           "type": "string",
-          "description": "Path to a PNG/.icns/.ico icon; overridden by --icon."
+          "description": "Path to a PNG/.icns/.ico icon; `ryn bundle --icon` takes precedence."
         },
         "sign": {
           "type": "string",
-          "description": "macOS signing identity; overridden by --sign."
+          "description": "macOS code-signing identity; `ryn bundle --sign` takes precedence."
         },
         "manufacturer": {
           "type": "string",
-          "description": "Vendor name written into the Windows MSI metadata."
+          "description": "Vendor name written into the Windows installer metadata. Default: the project name."
         },
         "categories": {
           "type": "string",
-          "description": "Desktop-entry categories for the Linux AppImage."
+          "description": "Linux desktop-entry Categories (default `Utility;`); a trailing `;` is added when missing."
+        },
+        "comment": {
+          "type": "string",
+          "description": "Linux desktop-entry Comment (the launcher tooltip)."
         },
         "deepLinkSchemes": {
           "type": "array",
           "items": {
             "type": "string"
           },
-          "description": "Custom URL schemes to register for deep linking."
+          "description": "Custom URL schemes registered in the macOS app bundle's Info.plist. Ignored when `ryn bundle --deep-link-scheme` is passed. Windows and Linux register schemes at runtime from RynOptions.DeepLinkSchemes."
         }
       },
       "additionalProperties": false

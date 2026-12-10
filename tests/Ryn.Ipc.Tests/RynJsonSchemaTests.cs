@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using FluentAssertions;
 using Json.Schema;
 using Xunit;
@@ -10,11 +11,11 @@ using Xunit;
 namespace Ryn.Ipc.Tests;
 
 /// <summary>
-/// Validates the JSON Schema published for <c>ryn.json</c> against every manifest in the
-/// repository. The schema lives in <c>website/schema/ryn.schema.json</c> (it is deployed with
-/// the documentation site and referenced by the <c>$schema</c> key apps can put into their
-/// manifest). Keeping this in the test suite means a capability-file feature that is added
-/// without updating the schema fails CI before it can ship stale editor autocompletion.
+/// Validates the JSON Schema published for <c>ryn.json</c> (<c>website/schema/ryn.schema.json</c>,
+/// deployed with the documentation site and referenced by the <c>$schema</c> key of every scaffolded
+/// app). An editor flags anything this schema rejects, so it must accept every key and shape Ryn
+/// honors: a key the runtime reads but the schema lacks would show a false error in every app that
+/// uses it.
 /// </summary>
 public sealed class RynJsonSchemaTests
 {
@@ -22,12 +23,6 @@ public sealed class RynJsonSchemaTests
     // first load; loading it per test would try to register the same document again. One
     // shared instance is fine: evaluation is read-only.
     private static readonly JsonSchema Schema = JsonSchema.FromFile(SchemaPath());
-
-    [Fact]
-    public void SchemaFile_ExistsAndParses()
-    {
-        Schema.Should().NotBeNull();
-    }
 
     public static IEnumerable<object[]> RepoManifests()
     {
@@ -41,9 +36,7 @@ public sealed class RynJsonSchemaTests
     [MemberData(nameof(RepoManifests))]
     public void RepoManifests_ValidateAgainstPublishedSchema(string path)
     {
-        var node = JsonElement.Parse(File.ReadAllText(path));
-
-        var results = Schema.Evaluate(node, new EvaluationOptions { OutputFormat = OutputFormat.List });
+        var results = Evaluate(File.ReadAllText(path));
 
         results.IsValid.Should().BeTrue(
             "every ryn.json shipped in the repo must conform to the published schema (website/schema/ryn.schema.json). {0}",
@@ -51,19 +44,115 @@ public sealed class RynJsonSchemaTests
     }
 
     [Fact]
+    public void Schema_AcceptsEveryShapeRynHonors()
+    {
+        const string manifest = """
+            {
+              "$schema": "https://yupmoh.github.io/Ryn/schema/ryn.schema.json",
+              "capabilities": {
+                "app": true,
+                "audio": false,
+                "fs": { "allow": ["readTextFile"], "deny": ["remove"], "scope": ["$APP_DATA/**", "/var/data"] },
+                "dialog": { "deny": ["save"] },
+                "shell": {
+                  "allow": ["execute", "open"],
+                  "commands": ["git"],
+                  "scopedCommands": [
+                    { "name": "git", "args": ["status", { "validator": "^[\\w./-]+$" }] },
+                    { "name": "my-terminal-program", "args": [] },
+                    { "name": "legacy-any-args" }
+                  ],
+                  "open": { "schemes": ["https", "mailto"] }
+                },
+                "terminal": { "allow": ["create", "attach"] }
+              },
+              "bundle": {
+                "identifier": "com.example.myapp",
+                "version": "1.2.3",
+                "icon": "assets/icon.png",
+                "sign": "Developer ID Application: Example",
+                "manufacturer": "Example Inc.",
+                "categories": "Development;",
+                "comment": "An example app",
+                "deepLinkSchemes": ["myapp"]
+              }
+            }
+            """;
+
+        var results = Evaluate(manifest);
+        results.IsValid.Should().BeTrue(Describe(results));
+
+        // The same document must be one the runtime actually honors, not just one the schema likes.
+        var caps = RynCapabilitiesLoader.Parse(manifest);
+        caps.GetScope("fs")!.AllowedPaths.Should().HaveCount(2);
+        caps.GetScope("shell")!.CommandScopes.Should().HaveCount(3);
+        caps.GetScope("shell")!.AllowedSchemes.Should().Equal("https", "mailto");
+        var denied = () => caps.ThrowIfDenied("dialog.save");
+        denied.Should().Throw<RynCommandDeniedException>();
+    }
+
+    [Fact]
+    public void Schema_DeclaresEveryKeyTheLoaderAndBundlerRead()
+    {
+        // Ryn reads ryn.json with JsonElement.TryGetProperty: RynCapabilitiesLoader for the capabilities
+        // object and `ryn bundle` for the bundle object. Every key either reads must be declared in the
+        // schema, otherwise a key added to the runtime without the schema becomes a false editor error.
+        var root = RepoRoot();
+        var readKeys = new[]
+            {
+                Path.Combine(root, "src", "Ryn.Ipc", "RynCapabilitiesLoader.cs"),
+                Path.Combine(root, "src", "Ryn.Cli", "Commands", "BundleCommand.cs"),
+            }
+            .SelectMany(file => Regex.Matches(File.ReadAllText(file), @"TryGetProperty\(""([^""]+)""").Select(m => m.Groups[1].Value))
+            .ToHashSet(StringComparer.Ordinal);
+        readKeys.Should().Contain(["capabilities", "scopedCommands", "bundle", "comment"], "the source scan must find the keys it guards");
+
+        using var schema = JsonDocument.Parse(File.ReadAllText(SchemaPath()));
+        var declared = new HashSet<string>(StringComparer.Ordinal);
+        CollectDeclaredProperties(schema.RootElement, declared);
+
+        readKeys.Except(declared).Should().BeEmpty("website/schema/ryn.schema.json must declare every key Ryn reads from ryn.json");
+    }
+
+    [Fact]
     public void Schema_AcceptsSchemaKeyAndRejectsTopLevelTypos()
     {
-        Schema.Evaluate(JsonElement.Parse(
-            """
+        Evaluate("""
             { "$schema": "https://yupmoh.github.io/Ryn/schema/ryn.schema.json", "capabilities": { "app": true } }
-            """)).IsValid.Should().BeTrue();
+            """).IsValid.Should().BeTrue();
         // A misspelled top-level key is the classic silent misconfiguration (the loader would
         // then run with no capabilities section and fail closed in release), so the schema must
         // reject it instead of letting the typo pass validation.
-        Schema.Evaluate(JsonElement.Parse(
-            """
+        Evaluate("""
             { "capability": { "app": true } }
-            """)).IsValid.Should().BeFalse();
+            """).IsValid.Should().BeFalse();
+    }
+
+    private static EvaluationResults Evaluate(string json) =>
+        Schema.Evaluate(JsonElement.Parse(json), new EvaluationOptions { OutputFormat = OutputFormat.List });
+
+    private static void CollectDeclaredProperties(JsonElement element, HashSet<string> declared)
+    {
+        if (element.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in element.EnumerateArray())
+                CollectDeclaredProperties(item, declared);
+            return;
+        }
+
+        if (element.ValueKind != JsonValueKind.Object)
+            return;
+
+        foreach (var property in element.EnumerateObject())
+        {
+            if (property.NameEquals("properties") && property.Value.ValueKind == JsonValueKind.Object)
+            {
+                foreach (var declaredProperty in property.Value.EnumerateObject())
+                    declared.Add(declaredProperty.Name);
+            }
+
+            CollectDeclaredProperties(property.Value, declared);
+        }
     }
 
     private static string SchemaPath() => Path.Combine(RepoRoot(), "website", "schema", "ryn.schema.json");

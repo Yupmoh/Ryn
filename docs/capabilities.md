@@ -49,8 +49,19 @@ completion and inline validation for `ryn.json` automatically:
 }
 ```
 
-The key is documentation-only: `RynCapabilitiesLoader` ignores it, and `ryn bundle`
-does not read it.
+The `$schema` key is editor metadata only: `RynCapabilitiesLoader` and `ryn bundle` ignore
+it, and nothing fetches the URL at build or run time, so an offline machine or an
+unreachable documentation site only costs you editor completion.
+
+The schema is stricter than Ryn. Ryn does not validate `ryn.json` against it at runtime:
+unknown or misspelled keys (a top-level `"capability"`, an `"alow"` inside a plugin object)
+and keys whose value has the wrong JSON type (`"allow": "readTextFile"` instead of an array)
+are silently ignored, so a typo quietly changes what is granted. With `"capability"`, for
+example, the file has no `capabilities` object and a release build denies every command.
+Only malformed JSON, a plugin value that is not `true`, `false` or an object, a number, boolean,
+object or array inside one of the string arrays, or a `scopedCommands` argument that is neither a string
+nor `{ "validator": "..." }` stops the app at startup. Keep the `$schema` key so your editor
+flags the silent cases.
 
 ## The `capabilities` object
 
@@ -81,7 +92,7 @@ Each value is one of three forms:
 | `allow` | string array | Command names (without the plugin prefix) that are permitted. |
 | `deny` | string array | Command names that are blocked. **`deny` always wins** over `allow`. |
 | `scope` | string array | Filesystem path scope for `fs.*` (see below). |
-| `scopedCommands` | array | Argv templates for `shell.execute` (see below). |
+| `scopedCommands` | array | Argv templates for the programs the shell plugin may launch (see below). |
 | `commands` | string array | Legacy binary-name list for shell. Prefer `scopedCommands`. |
 | `open` | object | `shell.open` URL-scheme allow-list (see below). |
 | `urlScope` | string array | URL glob scopes for `http.fetch` (see below). An empty array is an explicit deny-all. |
@@ -90,8 +101,10 @@ Notes:
 
 - If you supply only `deny` (no `allow`), every other command in that plugin is allowed
   and the listed ones are blocked. Supply `allow` to switch to a strict allow-list.
+- An object with neither `allow` nor `deny` grants no commands; it only carries scopes.
 - Command-name matching is case-insensitive.
-- Internal framework commands (`__ryn.*`) bypass capabilities by design.
+- Two internal framework commands, `__ryn.console` and `__ryn.fileDrop`, bypass capabilities
+  by design; any other `__ryn.*` name is denied.
 
 ## Filesystem `scope`
 
@@ -150,7 +163,8 @@ over the legacy binary-only `commands` list.
 - `name` is the command binary (resolved on `PATH`).
 - `args` is an ordered list of argument rules. Each entry is either a **string literal**
   (matched exactly) or an object `{ "validator": "<regex>" }` matched as a full-string regex.
-- The invocation's argv must match a scope **exactly**, including length.
+- The invocation's argv must match a scope **exactly**, including length. `"args": []` allows
+  the program with no arguments; omitting `args` allows **any** arguments (avoid it).
 - **Never allowlist an interpreter** (`bash`, `sh`, `cmd.exe`, `powershell`) or a flexible
   tool (`env`, `xargs`, `find`, `cat`) — that turns `shell.execute` into arbitrary code
   execution and defeats the sandbox.
@@ -212,13 +226,14 @@ explicit deny-all.
 
 | Key | Type | Used by | Meaning |
 |-----|------|---------|---------|
-| `identifier` | string | macOS, Windows | Reverse-DNS app id (e.g. `com.example.myapp`). |
-| `version` | string | all | Bundle version; overridden by `--version`. |
-| `icon` | string | all | Path to a PNG/`.icns`/`.ico`; overridden by `--icon`. |
-| `sign` | string | macOS | Signing identity; overridden by `--sign`. |
-| `manufacturer` | string | Windows | Vendor name written into the MSI metadata. |
-| `categories` | string | Linux | Desktop-entry categories for the AppImage. |
-| `deepLinkSchemes` | string array | all | Custom URL schemes to register for deep linking. |
+| `identifier` | string | macOS, Windows | Reverse-DNS app id (e.g. `com.example.myapp`). Default `com.ryn.<project name>`. |
+| `version` | string | all | Bundle version. Default `1.0.0`. |
+| `icon` | string | all | Path to a PNG/`.icns`/`.ico`; `--icon` takes precedence. |
+| `sign` | string | macOS | Signing identity; `--sign` takes precedence. |
+| `manufacturer` | string | Windows | Vendor name written into the installer metadata. Default: the project name. |
+| `categories` | string | Linux | Desktop-entry `Categories` (default `Utility;`). |
+| `comment` | string | Linux | Desktop-entry `Comment` (the launcher tooltip). |
+| `deepLinkSchemes` | string array | macOS | URL schemes registered in the app bundle's `Info.plist`; ignored when `--deep-link-scheme` is passed. Windows and Linux register schemes at runtime from `RynOptions.DeepLinkSchemes`. |
 
 ```json
 "bundle": {
