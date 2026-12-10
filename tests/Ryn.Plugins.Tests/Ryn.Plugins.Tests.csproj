@@ -9,9 +9,11 @@
          non-shipping test project (IsAotCompatible/IsTrimmable already false), so the trim/AOT analyzer's
          reflection warnings (IL2026/IL2070/IL2075/IL2080) do not apply; turn it off here rather than
          scatter per-call suppressions. CA2007 (ConfigureAwait) and CA1062 (public-arg null-check, moot for
-         xUnit theory entry points) are likewise not meaningful in test code. -->
+         xUnit theory entry points) are likewise not meaningful in test code. CA1031: the loopback test
+         server's dedicated listener thread must swallow handler faults to keep accepting requests.
+         CA1054: URL-string theory parameters in the http plugin tests. -->
     <EnableTrimAnalyzer>false</EnableTrimAnalyzer>
-    <NoWarn>$(NoWarn);CA2007;CA1062;IL2026</NoWarn>
+    <NoWarn>$(NoWarn);CA2007;CA1062;IL2026;CA1031;CA1054</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>
@@ -35,6 +37,8 @@
     <ProjectReference Include="..\..\src\Ryn.Plugins.Notification\Ryn.Plugins.Notification.csproj" />
     <ProjectReference Include="..\..\src\Ryn.Plugins.Audio\Ryn.Plugins.Audio.csproj" />
     <ProjectReference Include="..\..\src\Ryn.Plugins.Updater\Ryn.Plugins.Updater.csproj" />
+    <ProjectReference Include="..\..\src\Ryn.Plugins.Store\Ryn.Plugins.Store.csproj" />
+    <ProjectReference Include="..\..\src\Ryn.Plugins.Http\Ryn.Plugins.Http.csproj" />
     <ProjectReference Include="..\..\src\Ryn.Plugins.WebViewPane\Ryn.Plugins.WebViewPane.csproj" />
     <ProjectReference Include="..\..\src\Ryn.Ipc.Generator\Ryn.Ipc.Generator.csproj"
                       OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
