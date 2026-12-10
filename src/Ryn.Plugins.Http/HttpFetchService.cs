@@ -26,7 +26,7 @@ public sealed record FetchRequest(
 /// scheme allowlist, deny-by-default URL scopes re-checked on every redirect hop, an IP-level SSRF
 /// guard enforced inside the connection callback (so the check applies to the address actually
 /// connected to, on every hop; proxies are never used), request/response size caps, and one deadline
-/// covering the whole fetch. No cookie jar exists — the handler has cookies disabled, so responses'
+/// covering the whole fetch. No cookie jar exists: the handler has cookies disabled, so responses'
 /// Set-Cookie is ignored and never replayed.
 /// </summary>
 public sealed class HttpFetchService : IDisposable
@@ -89,7 +89,7 @@ public sealed class HttpFetchService : IDisposable
 
     /// <summary>Executes a fetch and returns the result as a JSON element:
     /// <c>{ "status", "statusText", "url", "headers": [{"name","value"}], "body": {"text"|"base64"} }</c>.
-    /// Non-2xx statuses are returned as results, not thrown — matching fetch semantics. Throws
+    /// Non-2xx statuses are returned as results, not thrown, matching fetch semantics. Throws
     /// <see cref="TimeoutException"/> when <see cref="HttpOptions.Timeout"/> elapses.</summary>
     public async ValueTask<JsonElement> FetchAsync(FetchRequest request, CancellationToken cancellationToken = default)
     {
@@ -292,8 +292,8 @@ public sealed class HttpFetchService : IDisposable
         return bytes;
     }
 
-    /// <summary>Validates user-supplied headers — well-formed names and values, nothing on the forbidden
-    /// list — and returns a mutable copy (redirects may drop <c>Authorization</c> from it).</summary>
+    /// <summary>Validates user-supplied headers (well-formed names and values, nothing on the forbidden
+    /// list) and returns a mutable copy (redirects may drop <c>Authorization</c> from it).</summary>
     private static Dictionary<string, string> PrepareHeaders(IReadOnlyDictionary<string, string>? headers)
     {
         var prepared = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -337,7 +337,7 @@ public sealed class HttpFetchService : IDisposable
 
     /// <summary>
     /// Connection callback: resolves the host here so the SSRF guard sees the addresses the connection
-    /// will actually use — not just the host name — and connects to those checked addresses directly,
+    /// will actually use (not just the host name) and connects to those checked addresses directly,
     /// so DNS cannot answer differently between the check and the connect. Runs for the initial request
     /// <em>and</em> every redirect hop that needs a new connection.
     /// </summary>

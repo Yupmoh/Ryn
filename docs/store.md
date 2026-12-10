@@ -38,8 +38,8 @@ In `ryn.json`:
 | `store.flush` | `store?` | Flushes to disk immediately instead of waiting for the debounce window; rejects if the write fails. |
 
 The optional `store` argument selects a named store; omitting it uses the default store. Store
-names must be 1–64 characters of `a-z0-9_-` — lowercase, no dots or separators, and not a Windows
-device name such as `con` or `nul` — so a name can never path-traverse out of the data directory or
+names must be 1–64 characters of `a-z0-9_-` (lowercase, no dots or separators) and not a Windows
+device name such as `con` or `nul`, so a name can never path-traverse out of the data directory or
 share a file with another name on a case-insensitive disk.
 
 Every named store is readable and writable by any page that holds the `store` capability; the

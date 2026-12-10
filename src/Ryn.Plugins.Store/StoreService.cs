@@ -266,7 +266,7 @@ public sealed partial class StoreService : IDisposable
         }
         catch (FileNotFoundException)
         {
-            // Primary file missing: a first run, or a crash in the middle of a replace — use the backup.
+            // Primary file missing: a first run, or a crash in the middle of a replace. Use the backup.
             data = TryReadBackup(store);
         }
         catch (JsonException ex)

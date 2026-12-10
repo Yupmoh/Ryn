@@ -93,8 +93,8 @@ Notes:
 ## Http `urlScope`
 
 `urlScope` restricts which URLs `http.fetch` may contact. Entries are full-URL globs matched
-against the normalized request URL (scheme, host, optional `:port`, path — the query string is not
-part of the match):
+against the normalized request URL (scheme, host, optional `:port`, path). The query string is not
+part of the match:
 
 ```json
 "http": { "allow": ["fetch"], "urlScope": ["https://api.example.com/**", "https://*.example.com:8443/*"] }

@@ -45,7 +45,7 @@ public sealed class HttpScopeTests
     }
 
     // Encoded separators: Uri keeps %2F/%5C verbatim, but servers and reverse proxies that decode them
-    // before normalizing route these to /admin — a path-prefix scope must not be escapable that way.
+    // before normalizing route these to /admin, so a path-prefix scope must not be escapable that way.
     [Theory]
     [InlineData("https://api.example.com/v1/**", "https://api.example.com/v1/a%2F..%2F..%2Fadmin", false)]
     [InlineData("https://api.example.com/v1/**", "https://api.example.com/v1/a%2f..%2f..%2fadmin", false)]

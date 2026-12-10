@@ -729,7 +729,7 @@ public sealed class HttpProxyTests
 
 /// <summary>
 /// Minimal HTTP/1.1 responder on an ephemeral IPv4 loopback port that answers every request with a
-/// fixed 200 body, whatever its Host header — for tests that reach the server through a host name.
+/// fixed 200 body, whatever its Host header, for tests that reach the server through a host name.
 /// </summary>
 internal sealed class RawHttpServer : IDisposable
 {

@@ -34,7 +34,7 @@ internal static class PrivateNetworkGuard
         if (address.IsIPv6LinkLocal || address.IsIPv6SiteLocal || address.IsIPv6Multicast)
             return true;
 
-        // ::/96 — the unspecified address, loopback, and the deprecated IPv4-compatible form (::a.b.c.d).
+        // ::/96: the unspecified address, loopback, and the deprecated IPv4-compatible form (::a.b.c.d).
         if (b[..12].IndexOfAnyExcept((byte)0) < 0)
             return true;
 

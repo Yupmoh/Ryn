@@ -41,12 +41,12 @@ Scopes are full-URL globs matched against the normalized request URL:
   `https://x/**`), and an empty path becomes `/`;
 - the path is the *effective* path: dot segments are resolved and percent-encoded separators
   (`%2F`, `%5C`) are decoded first, because many servers and reverse proxies decode them before
-  routing — `/v1/a%2F..%2F..%2Fadmin` is judged as `/admin`, not as something under `/v1/`;
-- the query string is not part of the match — it never changes which host or resource is
-  contacted — so `https://api.example.com/v1/users` also allows `...?page=2`.
+  routing: `/v1/a%2F..%2F..%2Fadmin` is judged as `/admin`, not as something under `/v1/`;
+- the query string is not part of the match (it never changes which host or resource is
+  contacted), so `https://api.example.com/v1/users` also allows `...?page=2`.
 
 Glob semantics are the framework's: `*` matches within one segment (no `/`), `**` across segments,
-and the match is case-insensitive. Host wildcards work because the host contains no separator —
+and the match is case-insensitive. Host wildcards work because the host contains no separator:
 `https://*.example.com/**` covers every subdomain but not `example.com.evil.io`. Ports must be
 written literally in the pattern (or covered by a host-side `*`). URLs that embed credentials
 (`https://user:pass@host/`) are rejected outright, as in the browser's `fetch()`; send an
@@ -74,8 +74,8 @@ answer differently between the check and the connect. Blocked:
 - RFC1918 ranges, link-local, carrier-grade NAT, multicast/reserved ranges, and their IPv6
   equivalents (`::1`, `fe80::/10`, `fc00::/7`).
 
-IPv6 forms that embed an IPv4 destination — IPv4-mapped (`::ffff:a.b.c.d`), NAT64 (`64:ff9b::/96`)
-and 6to4 (`2002::/16`) — are judged by that IPv4 address, so `[::ffff:127.0.0.1]` is blocked while
+IPv6 forms that embed an IPv4 destination (IPv4-mapped `::ffff:a.b.c.d`, NAT64 `64:ff9b::/96`
+and 6to4 `2002::/16`) are judged by that IPv4 address, so `[::ffff:127.0.0.1]` is blocked while
 the NAT64 answers an IPv6-only network synthesizes for public IPv4 hosts still work. Forms whose
 destination cannot be read off the address (IPv4-compatible `::a.b.c.d`, local-use NAT64, Teredo)
 are blocked.
@@ -105,7 +105,7 @@ const res = await window.__ryn.invoke('http.fetch', {
 Header rules mirror the browser's: names must be valid HTTP tokens, values may not contain line
 breaks or NUL, and the page may never set `Host`, `Content-Length`, `Connection`,
 `Transfer-Encoding`, `Cookie`, `Origin`, `Referer`, `Sec-*`, `Proxy-*`, and the rest of the
-forbidden-header list — such requests are rejected up front. `Content-*` headers travel with the
+forbidden-header list; such requests are rejected up front. `Content-*` headers travel with the
 body (and are dropped when there is none). There is **no cookie jar**: cookies are disabled at the
 handler level, `Set-Cookie` responses are ignored (and stripped from the result), so nothing the
 webview or a previous fetch saw is ever replayed.
@@ -117,8 +117,8 @@ redirect loops.
 
 ## Limits
 
-- `Timeout` bounds the whole fetch — connecting, every redirect hop, and reading the full response
-  body — and surfaces as a timeout error. A server that sends headers and then trickles the body
+- `Timeout` bounds the whole fetch (connecting, every redirect hop, and reading the full response
+  body) and surfaces as a timeout error. A server that sends headers and then trickles the body
   cannot hold a fetch open past it.
 - `MaxRequestBytes` caps the outgoing body before anything is sent.
 - `MaxResponseBytes` caps the buffered response body (checked against a declared Content-Length and

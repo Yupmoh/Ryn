@@ -10,7 +10,7 @@ public static class HttpServiceCollectionExtensions
     /// Registers the http plugin. Deny-by-default: with no scopes the page cannot fetch anything.
     /// Configure scopes programmatically (<c>configure</c> → <see cref="HttpOptions.AllowedScopes"/>),
     /// in <c>ryn.json</c> (<c>"http": { "allow": ["fetch"], "urlScope": ["https://api.example.com/**"] }</c>),
-    /// or both — when ryn.json declares urlScopes they are the ceiling the programmatic ones must also satisfy.
+    /// or both: when ryn.json declares urlScopes they are the ceiling the programmatic ones must also satisfy.
     /// </summary>
     public static IServiceCollection AddRynHttp(this IServiceCollection services, Action<HttpOptions>? configure = null)
     {
