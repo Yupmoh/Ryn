@@ -149,6 +149,28 @@ public sealed class WindowCommandsTests
         manager.Last.Html.Should().Be("<h1>hi</h1>");
     }
 
+    [Fact]
+    public async Task Open_LoopbackUrlFromPage_GetsNoIpcTrust()
+    {
+        var manager = new CapturingWindowManager(Substitute.For<IRynWindow>());
+        var services = new ServiceCollection();
+        services.AddSingleton(new CurrentWindowAccessor(new NativeApplicationAccessor()));
+        services.AddSingleton<IRynWindowManager>(manager);
+        services.AddSingleton(new RynOptions());
+        services.AddWindowCommands();
+        var provider = services.BuildServiceProvider();
+        var dispatcher = new RynCommandDispatcher(
+            provider.GetServices<ICommandRouter>().ToArray(), provider, RynCapabilities.AllowAll());
+
+        await dispatcher.DispatchAsync("window.open", JsonArgs("{\"url\":\"http://127.0.0.1:5555/\"}"));
+
+        manager.Last!.Url.Should().Be(new Uri("http://127.0.0.1:5555/"));
+        // The app trusts no such origin, so the window is created with neither the bridge nor an IPC-only server.
+        var projected = NativeAppHost.ProjectWindowOptions(manager.Last, _ => false);
+        RynWindow.ImplicitUrlIpcOrigin(projected).Should().BeNull();
+        RynWindow.StartsIpcOnlyServer(projected).Should().BeFalse();
+    }
+
     private sealed class CapturingWindowManager(IRynWindow window) : IRynWindowManager
     {
         public RynWindowOptions? Last { get; private set; }

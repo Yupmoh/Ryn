@@ -218,7 +218,8 @@ internal sealed unsafe class NativeAppHost : IDisposable
 
     private RynWindow OpenWindowOnUiThread(RynWindowOptions options)
     {
-        var window = CreateWindowCore(options.ToRynOptions(), isMain: false);
+        var window = CreateWindowCore(
+            ProjectWindowOptions(options, origin => MainWindow?.TrustsIpcOrigin(origin) == true), isMain: false);
         if (CommandHandler is not null) window.SetCommandHandler(CommandHandler);
         if (WebViewNavigatingHandler is not null) window.SetWebViewNavigatingHandler(WebViewNavigatingHandler);
         if (WebViewNavigatedHandler is not null) window.SetWebViewNavigatedHandler(WebViewNavigatedHandler);
@@ -227,6 +228,20 @@ internal sealed unsafe class NativeAppHost : IDisposable
         if (WebViewPermissionRequestedHandler is not null) window.SetWebViewPermissionRequestedHandler(WebViewPermissionRequestedHandler);
         window.InitializeNative();
         return window;
+    }
+
+    /// <summary>
+    /// Projects a secondary window's options. A URL a page supplied through <c>window.open</c> never creates IPC
+    /// trust: unless the app already trusts its origin (<paramref name="appTrustsOrigin"/>, the main window's IPC
+    /// origins: <c>ryn://app</c>, its own URL or local server, the dev server, and origins granted in C#), the window
+    /// opens without the bridge and without an IPC-only server. A URL from C# keeps its implicit trust.
+    /// </summary>
+    internal static RynOptions ProjectWindowOptions(RynWindowOptions options, Func<string, bool> appTrustsOrigin)
+    {
+        var projected = options.ToRynOptions();
+        if (options.OpenedByPage && projected.Url is { } url)
+            projected.TrustUrlOrigin = appTrustsOrigin(url.GetLeftPart(UriPartial.Authority));
+        return projected;
     }
 
     /// <summary>Constructs and registers a window (managed only; native creation is the caller's next step).</summary>

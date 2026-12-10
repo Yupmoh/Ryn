@@ -544,7 +544,7 @@ public sealed unsafe class RynWindow : IRynWindow, IDisposable
         if (_webViewLoadStateChangedHandler is not null) _rynWebView.SetWebViewLoadStateChangedHandler(_webViewLoadStateChangedHandler);
         if (_webViewPermissionRequestedHandler is not null) _rynWebView.SetWebViewPermissionRequestedHandler(_webViewPermissionRequestedHandler);
         if (_options.AllowedOrigins.Count > 0) _rynWebView.SetAllowedOrigins(_options.AllowedOrigins.ToList());
-        else if (_options.Url is not null) _rynWebView.SetAllowedOrigins([_options.Url.GetLeftPart(UriPartial.Authority)]);
+        else if (ImplicitUrlIpcOrigin(_options) is { } urlOrigin) _rynWebView.SetAllowedOrigins([urlOrigin]);
         if (_options.DevTools) _rynWebView.InjectConsoleForwardScript();
         _rynWebView.InjectFileDropScript();
         if (_options.TitleBarStyle is TitleBarStyle.Hidden or TitleBarStyle.Overlay) InjectTitleBarInsets();
@@ -638,6 +638,26 @@ public sealed unsafe class RynWindow : IRynWindow, IDisposable
         }
     }
 
+    /// <summary>True when this window's webview trusts <paramref name="origin"/> for IPC. UI thread.</summary>
+    internal bool TrustsIpcOrigin(string origin) => _rynWebView?.TrustsIpcOrigin(origin) == true;
+
+    /// <summary>
+    /// The origin a window's <see cref="RynOptions.Url"/> implicitly trusts for IPC when no explicit
+    /// <see cref="RynOptions.AllowedOrigins"/> are set, or null when the URL's origin is not trusted
+    /// (<see cref="RynOptions.TrustUrlOrigin"/>).
+    /// </summary>
+    internal static string? ImplicitUrlIpcOrigin(RynOptions options) =>
+        options.AllowedOrigins.Count == 0 && options.Url is { } url && options.TrustUrlOrigin
+            ? url.GetLeftPart(UriPartial.Authority)
+            : null;
+
+    /// <summary>True when the window's URL is a trusted loopback dev server that gets an IPC-only Ryn server.</summary>
+    internal static bool StartsIpcOnlyServer(RynOptions options) =>
+        options.Url is { } url
+        && options.TrustUrlOrigin
+        && url.Scheme == Uri.UriSchemeHttp
+        && (url.IsLoopback || url.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase));
+
     /// <summary>
     /// Navigates the webview to the window's configured content: an external dev/remote URL, a local-server
     /// origin, a content directory, or inline HTML (over the ryn:// app scheme where applicable). Split out of
@@ -655,10 +675,8 @@ public sealed unsafe class RynWindow : IRynWindow, IDisposable
         if (_options.Url != null)
         {
             var url = _options.Url;
-            var isLoopbackDev = url.Scheme == Uri.UriSchemeHttp
-                && (url.IsLoopback || url.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase));
 
-            if (isLoopbackDev)
+            if (StartsIpcOnlyServer(_options))
             {
                 // Dev-server (e.g. Vite) workflow: the UI is served by an external loopback dev server, so a
                 // relative /ipc POST would hit the dev server (404) and IPC would silently break. Start an
@@ -673,10 +691,10 @@ public sealed unsafe class RynWindow : IRynWindow, IDisposable
             }
             else
             {
-                // Remote content (e.g. your HTTPS website). IPC via window.__ryn.invoke is only wired for
-                // loopback dev URLs / local content; warn the developer rather than failing silently.
+                // Remote content (e.g. your HTTPS website), or a URL a page opened whose origin the app does not
+                // trust. IPC via window.__ryn.invoke is not wired; warn the developer rather than failing silently.
                 _rynWebView.WarnInPageConsole(
-                    "Ryn: loaded a remote URL. window.__ryn.invoke (IPC) is only available for loopback dev URLs or local content.");
+                    "Ryn: window.__ryn.invoke (IPC) is only available for local content, loopback dev URLs and origins the app trusts.");
             }
 
             Span<byte> urlBuf = stackalloc byte[256];

@@ -553,6 +553,8 @@ public sealed class RynWebView : IRynWebView, Internal.ILocalServerHost, IDispos
         InjectBridgeScript();
     }
 
+    internal bool TrustsIpcOrigin(string origin) => _allowedOrigins.Contains(origin);
+
     /// <summary>
     /// Records the custom schemes the host registered with the engine (from <c>RynOptions.CustomSchemes</c>)
     /// before the webview was created. Only these may later be wired up via <see cref="RegisterCustomScheme"/>.

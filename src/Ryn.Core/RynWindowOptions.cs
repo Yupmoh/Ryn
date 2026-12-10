@@ -101,6 +101,10 @@ public sealed class RynWindowOptions
     /// <summary>Additional origins allowed to access IPC commands from this window.</summary>
     public IList<string> AllowedOrigins { get; } = new List<string>();
 
+    /// <summary>Set by the <c>window.open</c> command: the options came from a page, not from C#, so a
+    /// <see cref="Url"/> must not create new IPC trust (see <see cref="Internal.NativeAppHost.ProjectWindowOptions"/>).</summary>
+    internal bool OpenedByPage { get; set; }
+
     /// <summary>Custom webview URL schemes to attach handlers for. Must already be registered (declared on the
     /// main window's <see cref="RynOptions.CustomSchemes"/>) before the first webview was created.</summary>
     public IList<string> CustomSchemes { get; } = new List<string>();

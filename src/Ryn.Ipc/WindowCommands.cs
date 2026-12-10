@@ -151,7 +151,8 @@ internal sealed class WindowCommands
         string? html = null,
         string? contentDirectory = null)
     {
-        var options = new RynWindowOptions();
+        // OpenedByPage: a page-supplied url must not create new IPC trust (NativeAppHost.ProjectWindowOptions).
+        var options = new RynWindowOptions { OpenedByPage = true };
         if (title is not null) options.Title = title;
         if (width is { } w) options.Width = w;
         if (height is { } h) options.Height = h;

@@ -135,6 +135,13 @@ with symlinks resolved, and anything that ends up outside the root (`/`, the hom
 symlink pointing out) is rejected. An app without a `ContentDirectory` rejects the field. C# code
 calling `OpenWindow` is not restricted.
 
+A page-supplied `url` never creates IPC trust. If the app does not already trust its origin, the
+window opens without the IPC bridge and no IPC server is started for it. Trusted origins are
+`ryn://app`, the main window's own URL or local server, the dev server, and origins granted in C#.
+This applies to loopback URLs such as `http://127.0.0.1:8080` too. C# `OpenWindow` callers can
+still grant trust: a `Url` set from C# is trusted, and so are origins listed in
+`RynWindowOptions.AllowedOrigins`.
+
 ## Capabilities
 
 The `window` commands are governed by the capability system like any other. Grant

@@ -271,6 +271,11 @@ public sealed class RynOptions
     /// <summary>Additional origins allowed to access IPC commands.</summary>
     public IList<string> AllowedOrigins { get; } = new List<string>();
 
+    /// <summary>Whether <see cref="Url"/>'s origin is trusted for IPC: the bridge and, for a loopback dev URL, an
+    /// IPC-only server. False only for a window a page opened over a URL whose origin the app did not already
+    /// trust (see <see cref="Internal.NativeAppHost.ProjectWindowOptions"/>).</summary>
+    internal bool TrustUrlOrigin { get; set; } = true;
+
     /// <summary>
     /// Custom webview URL schemes to register with the engine before the webview is created, so an app
     /// can serve its own scheme via <see cref="RynWebView.RegisterCustomScheme"/>. The reserved <c>ryn</c>
