@@ -85,7 +85,7 @@ frontend toolchain with `--template`:
 ryn new MyApp --template react
 ryn new MyApp --template vue
 ryn new MyApp --template svelte
-ryn new MyApp --template vite    # vanilla TypeScript (same as the legacy --vite flag)
+ryn new MyApp --template vite    # vanilla TypeScript (same as --vite)
 ```
 
 Each Vite-family scaffold adds a `frontend/` directory with a Vite + TypeScript
@@ -93,14 +93,18 @@ project that builds into `wwwroot/`, plus typed `window.__ryn` declarations in
 `frontend/src/ryn.d.ts`. After scaffolding:
 
 ```bash
-cd MyApp/frontend && npm install && npm run build
+cd MyApp/frontend && npm install
 cd ..
-ryn dev            # or: ryn dev --vite
+ryn dev            # starts the Vite dev server and points the app at it
 ```
 
+Before `ryn build`, run `npm run build` in `frontend/`: it typechecks the
+frontend and writes the production bundle to `wwwroot/`.
+
 In an interactive terminal, `ryn new` without a template flag shows a picker
-(press enter for plain HTML). In scripts and CI (stdin not a terminal) it
-scaffolds plain HTML without prompting, so existing invocations keep working.
+(press enter for plain HTML). In scripts, CI, and pipes (stdin or stdout not a
+terminal) it scaffolds plain HTML without prompting, so existing invocations
+keep working.
 See `docs/vite-integration.md` for the full workflow.
 
 ## 3. Project Structure

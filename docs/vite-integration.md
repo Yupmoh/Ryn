@@ -25,8 +25,8 @@ TypeScript + Vite project. Framework starters are also built in:
 `--template react`, `--template vue`, and `--template svelte` (see
 [Framework templates](#framework-templates-react-vue-svelte) below). When `ryn
 new` runs in an interactive terminal without a template flag, it shows a picker;
-in scripts and CI (non-TTY stdin) it defaults to the plain HTML scaffold without
-prompting, exactly as before templates existed.
+in scripts, CI, and pipes (stdin or stdout not a terminal) it scaffolds plain
+HTML without prompting, exactly as before templates existed.
 
 `ryn dev --vite` starts (and forwards the output of) the Vite dev server for you
 and points the webview at it — you do not need a second terminal running
@@ -178,14 +178,15 @@ ryn new MyApp --template vue
 ryn new MyApp --template svelte
 ```
 
-Each scaffold is the proven `samples/VueApp` wiring adapted per framework:
-
 - **react**: React 19 + `@vitejs/plugin-react`; `src/main.tsx` and `src/App.tsx`.
-- **vue**: Vue 3 SFCs + `@vitejs/plugin-vue`; typechecked with vue-tsc (pinned to
-  the `@typescript/typescript6` classic compiler via `scripts/vue-tsc.cjs`, since
-  TypeScript 7 removed the API vue-tsc needs).
-- **svelte**: Svelte 5 (runes) + `@sveltejs/vite-plugin-svelte` with
-  `vitePreprocess` for TypeScript inside `.svelte` files.
+  `npm run build` typechecks with `tsc` (TypeScript 7).
+- **vue**: Vue 3 single-file components + `@vitejs/plugin-vue`. `npm run build`
+  typechecks `.ts` and `.vue` files with `vue-tsc`. vue-tsc needs the classic
+  TypeScript compiler API that TypeScript 7 dropped, so this template uses
+  TypeScript 6, as create-vite's `vue-ts` template does.
+- **svelte**: Svelte 5 (runes) + `@sveltejs/vite-plugin-svelte`. `npm run build`
+  typechecks with `svelte-check`, which supports TypeScript 5 and 6 only, so this
+  template also uses TypeScript 6.
 
 What is shared by all three (and the vanilla `--vite` starter):
 
@@ -200,15 +201,14 @@ What is shared by all three (and the vanilla `--vite` starter):
    ```
 2. Typed `window.__ryn` declarations ship as `frontend/src/ryn.d.ts`, matching
    the bridge Ryn injects into every page (`invoke`, `on`, `off`).
-3. The C# backend is byte-identical to the plain scaffold except `Program.cs`,
-   which opens the Vite dev server URL when launched with `--vite` (what
-   `ryn dev` does), so `ryn dev`, `ryn build`, and `dotnet build` all work
-   unchanged.
-4. Dependencies are pinned to current minimal versions in `package.json`.
+3. The C# backend is the plain scaffold's, except that `Program.cs` opens the
+   Vite dev server URL when launched with `--vite` (which `ryn dev` passes). As
+   with the vanilla starter, run `npm run build` before `ryn build` so `wwwroot`
+   holds the built frontend (see [Production Build](#production-build)).
 
 For any other framework (Preact, Solid, ...), start from the vanilla starter and
-keep the two points above: the `outDir: '../wwwroot'` build config and the
-`ryn.d.ts` type declarations.
+keep points 1 and 2: the `outDir: '../wwwroot'` build config and the `ryn.d.ts`
+type declarations.
 
 See `samples/VueApp/` for a complete Vue 3 example with typed IPC wrappers,
 components, and source-generated JSON serialization.
