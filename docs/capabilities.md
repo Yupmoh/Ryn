@@ -37,7 +37,7 @@ The file has two independent top-level objects:
 
 Keys are **plugin prefixes** (the part before the dot in a command name). `app` is the
 prefix for your own `[RynCommand("app.*")]` methods; each plugin owns its own prefix
-(`fs`, `shell`, `terminal`, `clipboard`, `dialog`, `notification`, `audio`, `tray`, `menubar`, `badge`, `globalShortcut`, `webviewPane`, `updater`).
+(`fs`, `shell`, `terminal`, `clipboard`, `dialog`, `notification`, `audio`, `tray`, `menubar`, `badge`, `globalShortcut`, `webviewPane`, `updater`, `store`, `http`).
 
 Each value is one of three forms:
 
@@ -65,6 +65,7 @@ Each value is one of three forms:
 | `scopedCommands` | array | Argv templates for `shell.execute` (see below). |
 | `commands` | string array | Legacy binary-name list for shell. Prefer `scopedCommands`. |
 | `open` | object | `shell.open` URL-scheme allow-list (see below). |
+| `urlScope` | string array | URL glob scopes for `http.fetch` (see below). An empty array is an explicit deny-all. |
 
 Notes:
 
@@ -88,6 +89,25 @@ Notes:
 ```json
 "fs": { "allow": ["readTextFile"], "scope": ["$APP_DATA/content/**"] }
 ```
+
+## Http `urlScope`
+
+`urlScope` restricts which URLs `http.fetch` may contact. Entries are full-URL globs matched
+against the normalized request URL (scheme, host, optional `:port`, path, query):
+
+```json
+"http": { "allow": ["fetch"], "urlScope": ["https://api.example.com/**", "https://*.example.com:8443/*"] }
+```
+
+- `*` matches within one segment (no `/`), `**` across segments; matching is case-insensitive.
+- Default ports are stripped, so a `https://host/**` scope covers `https://host:443/...` too.
+- **Deny-by-default:** with no scopes configured (here or via `HttpOptions.AllowedScopes`), every
+  fetch is rejected. An empty `"urlScope": []` is an explicit deny-all that overrides the
+  programmatic scopes; declared urlScopes otherwise act as an additional ceiling the programmatic
+  scopes must also satisfy.
+- Every redirect hop is re-checked against the scopes, and private/loopback/link-local destinations
+  (checked on the resolved IP) are blocked unless the app sets `AllowPrivateNetworks`.
+  See [docs/http.md](http.md) for the full policy reference.
 
 ## Shell `scopedCommands`
 

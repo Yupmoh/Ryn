@@ -35,6 +35,8 @@
     <Project Path="src/Ryn.Plugins.Notification/Ryn.Plugins.Notification.csproj" />
     <Project Path="src/Ryn.Plugins.Shell/Ryn.Plugins.Shell.csproj" />
     <Project Path="src/Ryn.Plugins.Sidecar/Ryn.Plugins.Sidecar.csproj" />
+    <Project Path="src/Ryn.Plugins.Store/Ryn.Plugins.Store.csproj" />
+    <Project Path="src/Ryn.Plugins.Http/Ryn.Plugins.Http.csproj" />
     <Project Path="src/Ryn.Plugins.Tray/Ryn.Plugins.Tray.csproj" />
     <Project Path="src/Ryn.Plugins.Updater/Ryn.Plugins.Updater.csproj" />
     <Project Path="src/Ryn.Plugins.WebViewPane/Ryn.Plugins.WebViewPane.csproj" />

@@ -13,6 +13,11 @@
     "menubar": true,
     "badge": true,
     "globalShortcut": true,
-    "webviewPane": true
+    "webviewPane": true,
+    "store": true,
+    "http": {
+      "allow": ["fetch"],
+      "urlScope": ["https://api.github.com/**"]
+    }
   }
 }

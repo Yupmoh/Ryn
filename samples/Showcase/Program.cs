@@ -8,6 +8,8 @@ using Ryn.Plugins.MenuBar;
 using Ryn.Plugins.Notification;
 using Ryn.Plugins.Shell;
 using Ryn.Plugins.WebViewPane;
+using Ryn.Plugins.Store;
+using Ryn.Plugins.Http;
 
 namespace Showcase;
 
@@ -16,6 +18,9 @@ internal static class Program
     [System.STAThread]
     private static void Main(string[] args)
     {
+        // --plugin-selftest: exercise the store and http plugins from real page JS and log the
+        // results through the console bridge (enabled with DevTools in this mode).
+        var selfTest = args.Contains("--plugin-selftest");
         var html = """
         <!DOCTYPE html>
         <html>
@@ -319,6 +324,27 @@ internal static class Program
                 </div>
                 <div class="output" id="paneOutput" style="min-height:24px">Opens a real native browser pane (WKWebView/WebView2) over the lower half of this window</div>
               </div>
+              <div class="card">
+                <h3><span class="icon">💾</span> Store</h3>
+                <div class="row mb">
+                  <input id="storeKey" placeholder="Key" value="theme" style="width:110px" />
+                  <input id="storeValue" placeholder="JSON value" value='{"mode":"dark"}' />
+                </div>
+                <div class="row mb">
+                  <button class="btn btn-primary btn-sm" onclick="doStoreSave()">Save</button>
+                  <button class="btn btn-outline btn-sm" onclick="doStoreLoad()">Load</button>
+                </div>
+                <div class="output" id="storeOutput" style="min-height:24px">Persistent JSON key-value store</div>
+                <div class="output" id="storeChanges" style="min-height:24px">store.change events appear here</div>
+              </div>
+              <div class="card">
+                <h3><span class="icon">🌐</span> HTTP Fetch</h3>
+                <div class="row mb">
+                  <input id="httpUrl" value="https://api.github.com/repos/Yupmoh/Ryn" />
+                </div>
+                <button class="btn btn-primary btn-sm" onclick="doHttpFetch()">Fetch</button>
+                <div class="output" id="httpOutput" style="min-height:44px">Calls a remote API from the page, no CORS</div>
+              </div>
               <div class="card full">
                 <h3><span class="icon">🐚</span> Shell</h3>
                 <div class="row mb">
@@ -337,6 +363,7 @@ internal static class Program
 
         <script>
           var callCount = 0;
+          var rynSelfTestEnabled = false;
 
           async function invoke(cmd, args) {
             if (!window.__ryn || !window.__ryn.invoke) {
@@ -648,12 +675,91 @@ internal static class Program
             }
           }
 
+          // Store plugin
+          async function doStoreSave() {
+            try {
+              var key = document.getElementById('storeKey').value;
+              var value = document.getElementById('storeValue').value;
+              await invoke('store.set', { key: key, value: JSON.parse(value) });
+              document.getElementById('storeOutput').textContent = 'Saved ' + key;
+              document.getElementById('storeOutput').className = 'output success';
+            } catch(e) {
+              document.getElementById('storeOutput').textContent = e.message;
+              document.getElementById('storeOutput').className = 'output error';
+            }
+          }
+
+          async function doStoreLoad() {
+            try {
+              var key = document.getElementById('storeKey').value;
+              var value = await invoke('store.get', { key: key });
+              document.getElementById('storeValue').value = JSON.stringify(value);
+              document.getElementById('storeOutput').textContent = 'Loaded ' + key;
+              document.getElementById('storeOutput').className = 'output success';
+            } catch(e) {
+              document.getElementById('storeOutput').textContent = e.message;
+              document.getElementById('storeOutput').className = 'output error';
+            }
+          }
+
+          window.__ryn.on('store.change', function(change) {
+            var el = document.getElementById('storeChanges');
+            el.textContent = 'change: ' + change.store + '/' + (change.key === null ? '<clear>' : change.key);
+            el.className = 'output success';
+          });
+
+          // HTTP plugin
+          async function doHttpFetch() {
+            var el = document.getElementById('httpOutput');
+            el.textContent = 'Fetching...';
+            el.className = 'output';
+            try {
+              var url = document.getElementById('httpUrl').value;
+              var res = await invoke('http.fetch', { url: url });
+              var body = res.body && typeof res.body.text === 'string' ? res.body.text : '';
+              el.textContent = 'status ' + res.status + ' — ' + body.slice(0, 200);
+              el.className = res.status >= 200 && res.status < 300 ? 'output success' : 'output error';
+            } catch(e) {
+              el.textContent = e.message;
+              el.className = 'output error';
+            }
+          }
+
+          // Plugin self-test (run with --plugin-selftest; results land in the host log via the
+          // console bridge).
+          async function runPluginSelfTest() {
+            try {
+              await invoke('store.set', { key: 'selftest', value: { ran: true } });
+              var got = await invoke('store.get', { key: 'selftest' });
+              console.log('SELFTEST store.set/get OK ' + JSON.stringify(got));
+              var change = null;
+              window.__ryn.on('store.change', function(c) { change = c; });
+              await invoke('store.set', { key: 'selftest', value: { ran: 'twice' } });
+              await new Promise(function(r) { setTimeout(r, 300); });
+              console.log('SELFTEST store.change ' + JSON.stringify(change));
+              var keys = await invoke('store.keys', {});
+              console.log('SELFTEST store.keys ' + JSON.stringify(keys));
+              var res = await invoke('http.fetch', { url: 'https://api.github.com/repos/Yupmoh/Ryn' });
+              var repo = {};
+              try { repo = JSON.parse(res.body.text); } catch (e) {}
+              console.log('SELFTEST http.fetch status=' + res.status + ' repo=' + repo.full_name);
+              console.log('SELFTEST DONE');
+            } catch (e) {
+              console.log('SELFTEST FAILED ' + (e && e.message ? e.message : String(e)));
+            }
+          }
+
+          if (rynSelfTestEnabled) runPluginSelfTest();
+
           // Load system info on startup
           loadSysInfo();
         </script>
         </body>
         </html>
         """;
+
+        if (selfTest)
+            html = html.Replace("var rynSelfTestEnabled = false;", "var rynSelfTestEnabled = true;", StringComparison.Ordinal);
 
         var app = RynApplication.CreateBuilder()
             .ConfigureOptions(opts =>
@@ -663,6 +769,7 @@ internal static class Program
                 opts.Height = 750;
                 opts.Html = html;
                 opts.TitleBarStyle = TitleBarStyle.Overlay;
+                opts.DevTools = selfTest;
             })
             .ConfigureServices(services =>
             {
@@ -676,6 +783,8 @@ internal static class Program
                 services.AddRynBadge();
                 services.AddRynGlobalShortcut();
                 services.AddRynWebViewPane();
+                services.AddRynStore();
+                services.AddRynHttp(http => http.AllowedScopes.Add("https://api.github.com/**"));
             })
             .Build();
 

@@ -28,5 +28,7 @@
     <ProjectReference Include="..\..\src\Ryn.Plugins.MenuBar\Ryn.Plugins.MenuBar.csproj" />
     <ProjectReference Include="..\..\src\Ryn.Plugins.Notification\Ryn.Plugins.Notification.csproj" />
     <ProjectReference Include="..\..\src\Ryn.Plugins.WebViewPane\Ryn.Plugins.WebViewPane.csproj" />
+    <ProjectReference Include="..\..\src\Ryn.Plugins.Store\Ryn.Plugins.Store.csproj" />
+    <ProjectReference Include="..\..\src\Ryn.Plugins.Http\Ryn.Plugins.Http.csproj" />
   </ItemGroup>
 </Project>

@@ -123,6 +123,8 @@ Add plugins as needed:
 
 ```bash
 dotnet add package Ryn.Plugins.FileSystem
+dotnet add package Ryn.Plugins.Store
+dotnet add package Ryn.Plugins.Http
 dotnet add package Ryn.Plugins.Dialog
 dotnet add package Ryn.Plugins.Clipboard
 dotnet add package Ryn.Plugins.Shell

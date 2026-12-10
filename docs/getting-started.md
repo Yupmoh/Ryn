@@ -483,6 +483,8 @@ use page CSS pixels; Ryn converts them to native coordinates automatically.
 | GlobalShortcut | `Ryn.Plugins.GlobalShortcut` | `AddRynGlobalShortcut()` | `globalShortcut.register`, `globalShortcut.unregister`, `globalShortcut.isRegistered`, `globalShortcut.unregisterAll` |
 | WebViewPane | `Ryn.Plugins.WebViewPane` | `AddRynWebViewPane()` | `webviewPane.open`, `webviewPane.close`, `webviewPane.setBounds`, `webviewPane.navigate`, `webviewPane.reload`, `webviewPane.resolvePermission`, `webviewPane.resolveDownload`, `webviewPane.screenshot`, `webviewPane.execute`, `webviewPane.eval`, `webviewPane.list` |
 | Updater | `Ryn.Plugins.Updater` | `AddRynUpdater(opts => ...)` | `updater.check`, `updater.download`, `updater.apply` |
+| Store | `Ryn.Plugins.Store` | `AddRynStore(opts => ...)` | `store.get`, `store.set`, `store.delete`, `store.has`, `store.keys`, `store.clear`, `store.flush`; emits `store.change` |
+| Http | `Ryn.Plugins.Http` | `AddRynHttp(opts => ...)` | `http.fetch` (deny-by-default URL scopes; see [docs/http.md](http.md)) |
 
 The picker commands accept an options object with `Title`, `Filters` (each filter has `Name` and `Extensions`), `Multiple`, `InitialPath`, and `SuggestedFileName` (save only). `dialog.openFile`, `dialog.openFolder`, and `dialog.save` return one path; `dialog.openFiles` returns a JSON array. All return `null` on cancellation and reject when the native dialog fails. `InitialPath` is best-effort.
 
