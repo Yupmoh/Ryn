@@ -1,0 +1,10 @@
+<Project>
+  <!-- BenchmarkDotNet 0.15 needs Roslyn 4.14. The benchmarks ship nothing, so they may go above the 4.13 floor
+       that the root file keeps for the source generators (it decides the oldest SDK able to load them). This
+       file also covers the projects BenchmarkDotNet generates under bin/. -->
+  <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Packages.props', '$(MSBuildThisFileDirectory)..'))" />
+
+  <ItemGroup>
+    <PackageVersion Update="Microsoft.CodeAnalysis.CSharp" Version="4.14.0" />
+  </ItemGroup>
+</Project>
