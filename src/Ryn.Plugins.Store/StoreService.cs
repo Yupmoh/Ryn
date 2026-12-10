@@ -73,7 +73,9 @@ public sealed partial class StoreService : IDisposable
                     nameof(applicationId));
             directory = Path.Combine((paths ?? new RynPaths()).LocalAppData, "Ryn", id, "store");
         }
-        _dataDirectory = Path.GetFullPath(directory);
+        // A relative DataDirectory is anchored to the app directory like every other relative Ryn path, never
+        // the launch-dependent current directory.
+        _dataDirectory = Path.GetFullPath(directory, AppContext.BaseDirectory);
         CreatePrivateDirectory(_dataDirectory);
 
         // Debounced writes must not die with the process: apps typically end with app.Run() returning

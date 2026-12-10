@@ -112,4 +112,6 @@ By default under `IRynPaths.LocalAppData` + `Ryn/<ApplicationId>/store` — on m
 `RynOptions.ApplicationId` when the app sets one, and the entry assembly name otherwise (so apps
 left on the framework default never share a store). On macOS and Linux the directory is created
 (or tightened) to mode `0700` and store files are written `0600`, so other users on the machine
-cannot read them. Override with `StoreOptions.DataDirectory` for tests or portable installs.
+cannot read them. Override with `StoreOptions.DataDirectory` for tests or portable installs. A relative
+`DataDirectory` is resolved against the app directory (`AppContext.BaseDirectory`), never the
+current working directory.

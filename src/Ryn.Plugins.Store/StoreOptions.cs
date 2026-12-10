@@ -10,8 +10,9 @@ public sealed class StoreOptions
     /// Directory holding the store files. When <c>null</c> (the default), the service uses
     /// <c>&lt;LocalAppData&gt;/Ryn/&lt;ApplicationId&gt;/store</c> from <c>IRynPaths.LocalAppData</c>, with
     /// <c>RynOptions.ApplicationId</c> when the app sets one and the entry assembly name otherwise.
-    /// Set this explicitly to relocate persistence, e.g. in tests or for portable installs. On macOS and
-    /// Linux the directory is created (or tightened) to mode 0700 and store files are written 0600.
+    /// Set this explicitly to relocate persistence, e.g. in tests or for portable installs. A relative path is
+    /// resolved against the app directory (<see cref="AppContext.BaseDirectory"/>), not the current directory.
+    /// On macOS and Linux the directory is created (or tightened) to mode 0700 and store files are written 0600.
     /// </summary>
     public string? DataDirectory { get; set; }
 
