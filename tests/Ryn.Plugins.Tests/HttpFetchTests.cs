@@ -18,7 +18,7 @@ public sealed class HttpFetchTests
 {
     #region Test server
 
-    private sealed class TestServer : IDisposable
+    internal sealed class TestServer : IDisposable
     {
         private readonly HttpListener _listener = new();
 
@@ -28,9 +28,14 @@ public sealed class HttpFetchTests
         /// <summary>Target for the <c>/redirect-to</c> route, set per test before fetching.</summary>
         public volatile string RedirectTarget = "/hello";
 
+        /// <summary>Status code the <c>/redirect-to</c> route answers with (302 unless a test changes it).</summary>
+        public volatile int RedirectStatus = 302;
+
         public readonly string UrlBase;
 
-        internal sealed record CapturedRequest(string? Method, string? ContentType, string? Body, bool HadCookieHeader, bool HadAuthorization);
+        internal sealed record CapturedRequest(
+            string? Method, string? ContentType, string? Body, bool HadCookieHeader, bool HadAuthorization,
+            string? UserAgent, string? ContentLanguage);
 
         // xunit runs test classes in parallel, and the managed HttpListener registers prefixes in a
         // process-global endpoint table — so port allocation must be serialized and unique for every
@@ -80,6 +85,20 @@ public sealed class HttpFetchTests
         private void Handle(HttpListenerContext context)
         {
             var path = context.Request.Url!.AbsolutePath;
+            if (path == "/slow-body")
+            {
+                // Headers and half the body right away, then a stall: only a deadline that covers the
+                // body read (not just the response headers) can cut this off.
+                context.Response.StatusCode = 200;
+                context.Response.ContentLength64 = 10;
+                context.Response.OutputStream.Write("hello"u8);
+                context.Response.OutputStream.Flush();
+                Thread.Sleep(3000);
+                context.Response.OutputStream.Write("world"u8);
+                context.Response.OutputStream.Close();
+                return;
+            }
+
             string? body = null;
             if (context.Request.HasEntityBody)
             {
@@ -92,16 +111,19 @@ public sealed class HttpFetchTests
                 context.Request.ContentType,
                 body,
                 context.Request.Headers["Cookie"] is not null,
-                context.Request.Headers["Authorization"] is not null);
+                context.Request.Headers["Authorization"] is not null,
+                context.Request.Headers["User-Agent"],
+                context.Request.Headers["Content-Language"]);
 
             var (status, contentType, text, extraHeaders) = path switch
             {
                 "/hello" => (200, "text/plain", "hello", null),
                 "/echo" => (200, "application/octet-stream", body ?? "", null),
                 "/cookie" => (200, "text/plain", "yum", new Dictionary<string, string> { ["Set-Cookie"] = "secret=value; HttpOnly" }),
-                "/redirect-to" => Redirect(RedirectTarget.StartsWith("http", StringComparison.Ordinal) ? RedirectTarget : UrlBase + RedirectTarget.TrimStart('/')),
-                "/redirect-loop" => Redirect(UrlBase + "redirect-loop"),
+                "/redirect-to" => Redirect(RedirectStatus, RedirectTarget.StartsWith("http", StringComparison.Ordinal) ? RedirectTarget : UrlBase + RedirectTarget.TrimStart('/')),
+                "/redirect-loop" => Redirect(302, UrlBase + "redirect-loop"),
                 "/slow" => Slow(),
+                "/slow-redirect" => SlowRedirect(),
                 _ => (404, "text/plain", "not found", null),
             };
 
@@ -119,13 +141,20 @@ public sealed class HttpFetchTests
             context.Response.OutputStream.Close();
         }
 
-        private static (int, string, string, Dictionary<string, string>?) Redirect(string location) =>
-            (302, "text/plain", "redirecting", new Dictionary<string, string> { ["Location"] = location });
+        private static (int, string, string, Dictionary<string, string>?) Redirect(int status, string location) =>
+            (status, "text/plain", "redirecting", new Dictionary<string, string> { ["Location"] = location });
 
         private static (int, string, string, Dictionary<string, string>?) Slow()
         {
             Thread.Sleep(3000);
             return (200, "text/plain", "late", null);
+        }
+
+        // Each hop is individually quick, but the chain as a whole is not.
+        private (int, string, string, Dictionary<string, string>?) SlowRedirect()
+        {
+            Thread.Sleep(200);
+            return Redirect(302, UrlBase + "slow-redirect");
         }
 
         public void Dispose()
@@ -146,13 +175,17 @@ public sealed class HttpFetchTests
     private static HttpOptions Options(TestServer server) => new()
     {
         AllowedSchemes = ["https", "http"],
-        AllowedScopes = { $"{server.UrlBase}hello", $"{server.UrlBase}echo", $"{server.UrlBase}cookie", $"{server.UrlBase}redirect-to/**", $"{server.UrlBase}redirect-loop", $"{server.UrlBase}slow" },
+        AllowedScopes =
+        {
+            $"{server.UrlBase}hello", $"{server.UrlBase}echo", $"{server.UrlBase}cookie", $"{server.UrlBase}redirect-to/**",
+            $"{server.UrlBase}redirect-loop", $"{server.UrlBase}slow", $"{server.UrlBase}slow-body", $"{server.UrlBase}slow-redirect",
+        },
         AllowPrivateNetworks = true,
     };
 
     #endregion
 
-    private static JsonElement Fetch(HttpFetchService service, string url, string? method = null,
+    internal static JsonElement Fetch(HttpFetchService service, string url, string? method = null,
         Dictionary<string, string>? headers = null, string? bodyText = null, string? responseType = null)
     {
         var request = new FetchRequest(url, method, headers, bodyText, null, responseType);
@@ -442,4 +475,298 @@ public sealed class HttpFetchTests
         Fetch(service, first.UrlBase + "redirect-to", "GET", headers);
         second.LastRequest!.HadAuthorization.Should().BeFalse();
     }
+
+    [Theory]
+    [InlineData("2130706433")]          // decimal 127.0.0.1
+    [InlineData("0x7f000001")]          // hex
+    [InlineData("017700000001")]        // octal
+    [InlineData("127.1")]               // short form
+    [InlineData("0.0.0.0")]
+    [InlineData("[::]")]
+    [InlineData("[::1]")]
+    [InlineData("[::ffff:127.0.0.1]")]  // IPv4-mapped
+    [InlineData("[64:ff9b::7f00:1]")]   // NAT64 form of 127.0.0.1
+    public void Ssrf_AlternateLoopbackLiteralForms_AreBlocked(string host)
+    {
+        var options = new HttpOptions { AllowedSchemes = ["http"], AllowedScopes = { "http://**" } };
+        using var service = new HttpFetchService(options);
+
+        var act = () => Fetch(service, $"http://{host}:9/hello");
+        act.Should().Throw<HttpRequestException>().WithMessage("*SSRF*");
+    }
+
+    [Fact]
+    public void Ssrf_UnreachableFirstAnswer_FallsBackToTheNextCheckedAddress()
+    {
+        using var server = new RawHttpServer("hello");
+        var options = new HttpOptions
+        {
+            AllowedSchemes = ["http"],
+            AllowedScopes = { $"http://dual-stack.test:{server.Port}/**" },
+            AllowPrivateNetworks = true,
+            // The listener is IPv4-only, so the IPv6 answer is refused and the IPv4 one must be tried.
+            AddressResolver = (_, _) => ValueTask.FromResult(new[] { IPAddress.IPv6Loopback, IPAddress.Loopback }),
+        };
+        using var service = new HttpFetchService(options);
+
+        Fetch(service, $"http://dual-stack.test:{server.Port}/hello").GetProperty("body").GetProperty("text").GetString()
+            .Should().Be("hello");
+    }
+
+    [Fact]
+    public void Timeout_CoversASlowResponseBody()
+    {
+        using var server = new TestServer();
+        var options = Options(server);
+        options.Timeout = TimeSpan.FromMilliseconds(500);
+        using var service = new HttpFetchService(options);
+
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var act = () => Fetch(service, server.UrlBase + "slow-body");
+        act.Should().Throw<TimeoutException>();
+        watch.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(2.5));
+    }
+
+    [Fact]
+    public void Timeout_CoversTheWholeRedirectChain()
+    {
+        using var server = new TestServer();
+        var options = Options(server);
+        options.Timeout = TimeSpan.FromMilliseconds(700);
+        options.MaxRedirects = 20;
+        using var service = new HttpFetchService(options);
+
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var act = () => Fetch(service, server.UrlBase + "slow-redirect");
+        act.Should().Throw<TimeoutException>();
+        watch.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(2.5));
+    }
+
+    [Theory]
+    [InlineData(302, "POST", "GET", false)]
+    [InlineData(301, "POST", "GET", false)]
+    [InlineData(302, "PUT", "PUT", true)]
+    [InlineData(303, "PUT", "GET", false)]
+    [InlineData(303, "DELETE", "GET", false)]
+    [InlineData(307, "POST", "POST", true)]
+    [InlineData(308, "PATCH", "PATCH", true)]
+    public void Redirect_RewritesTheMethodLikeFetch(int status, string method, string expectedMethod, bool bodyKept)
+    {
+        using var server = new TestServer();
+        using var service = new HttpFetchService(Options(server));
+        server.RedirectStatus = status;
+        server.RedirectTarget = "/echo";
+
+        var result = Fetch(service, server.UrlBase + "redirect-to", method,
+            new Dictionary<string, string> { ["Content-Type"] = "text/plain" }, "payload");
+
+        result.GetProperty("status").GetInt32().Should().Be(200);
+        server.LastRequest!.Method.Should().Be(expectedMethod);
+        if (bodyKept)
+        {
+            server.LastRequest.Body.Should().Be("payload");
+            server.LastRequest.ContentType.Should().Be("text/plain");
+        }
+        else
+        {
+            server.LastRequest.Body.Should().BeNull();
+            server.LastRequest.ContentType.Should().BeNull();
+        }
+    }
+
+    [Fact]
+    public void Redirect_ToAUrlWithCredentials_IsRejected()
+    {
+        using var server = new TestServer();
+        using var service = new HttpFetchService(Options(server));
+        server.RedirectTarget = server.UrlBase.Replace("http://", "http://user:pw@", StringComparison.Ordinal) + "hello";
+
+        var act = () => Fetch(service, server.UrlBase + "redirect-to");
+        act.Should().Throw<ArgumentException>().WithMessage("*credentials*");
+    }
+
+    [Theory]
+    [InlineData("X Bad")]
+    [InlineData("Bad:Name")]
+    [InlineData("Héader")]
+    [InlineData("")]
+    public void InvalidHeaderNames_AreRejected(string name)
+    {
+        using var server = new TestServer();
+        using var service = new HttpFetchService(Options(server));
+
+        var act = () => Fetch(service, server.UrlBase + "hello", headers: new Dictionary<string, string> { [name] = "v" });
+        act.Should().Throw<ArgumentException>().WithMessage("*not a valid HTTP header name*");
+        server.LastRequest.Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData("a\r\nX-Injected: 1")]
+    [InlineData("a\nb")]
+    [InlineData("a\0b")]
+    public void HeaderValuesWithLineBreaks_AreRejected(string value)
+    {
+        using var server = new TestServer();
+        using var service = new HttpFetchService(Options(server));
+
+        var act = () => Fetch(service, server.UrlBase + "hello", headers: new Dictionary<string, string> { ["X-Test"] = value });
+        act.Should().Throw<ArgumentException>().WithMessage("*line break*");
+        server.LastRequest.Should().BeNull();
+    }
+
+    [Fact]
+    public void ContentHeaders_RideOnTheRequestBody()
+    {
+        using var server = new TestServer();
+        using var service = new HttpFetchService(Options(server));
+
+        Fetch(service, server.UrlBase + "echo", "POST",
+            new Dictionary<string, string> { ["Content-Type"] = "text/plain", ["Content-Language"] = "fr" }, "bonjour");
+
+        server.LastRequest!.ContentLanguage.Should().Be("fr");
+        server.LastRequest.ContentType.Should().Be("text/plain");
+    }
+
+    [Fact]
+    public void UserAgent_DefaultsToTheRynProductToken_AndThePageCanOverrideIt()
+    {
+        using var server = new TestServer();
+        using var service = new HttpFetchService(Options(server));
+
+        Fetch(service, server.UrlBase + "hello");
+        server.LastRequest!.UserAgent.Should().Be("Ryn.Http/1.0");
+
+        Fetch(service, server.UrlBase + "hello", headers: new Dictionary<string, string> { ["User-Agent"] = "MyApp/2.0" });
+        server.LastRequest!.UserAgent.Should().Be("MyApp/2.0");
+    }
+
+    [Fact]
+    public void BodyTextAndBodyBase64Together_AreRejected()
+    {
+        using var server = new TestServer();
+        using var service = new HttpFetchService(Options(server));
+
+        var act = () => service.FetchAsync(new FetchRequest(server.UrlBase + "echo", "POST", null, "text", "Ymlu"))
+            .AsTask().GetAwaiter().GetResult();
+        act.Should().Throw<ArgumentException>().WithMessage("*not both*");
+        server.LastRequest.Should().BeNull();
+    }
+
+    [Fact]
+    public void UnknownResponseType_IsRejected()
+    {
+        using var server = new TestServer();
+        using var service = new HttpFetchService(Options(server));
+
+        var act = () => Fetch(service, server.UrlBase + "hello", responseType: "blob");
+        act.Should().Throw<ArgumentException>().WithMessage("*responseType*");
+    }
+}
+
+// xunit only discovers collection definitions on public types, hence the CA1515 suppression.
+#pragma warning disable CA1515
+[CollectionDefinition(nameof(ProcessWideProxyState), DisableParallelization = true)]
+public sealed class ProcessWideProxyState;
+#pragma warning restore CA1515
+
+/// <summary>
+/// Proxy bypass: a proxy resolves and connects to the destination itself, so the resolved-IP SSRF guard
+/// would only see the proxy's address. http.fetch must therefore never use the process-wide default
+/// proxy. Runs alone because it swaps the process-global <see cref="HttpClient.DefaultProxy"/>.
+/// </summary>
+[Collection(nameof(ProcessWideProxyState))]
+public sealed class HttpProxyTests
+{
+    [Fact]
+    public void DefaultProxy_IsNeverUsed_SoTheGuardSeesTheRealDestination()
+    {
+        using var target = new RawHttpServer("direct");
+        using var proxy = new RawHttpServer("via proxy");
+        var previous = HttpClient.DefaultProxy;
+        HttpClient.DefaultProxy = new WebProxy(new Uri($"http://127.0.0.1:{proxy.Port}/"));
+        try
+        {
+            var options = new HttpOptions
+            {
+                AllowedSchemes = ["http"],
+                AllowedScopes = { $"http://direct.test:{target.Port}/**" },
+                AllowPrivateNetworks = true,
+                AddressResolver = (_, _) => ValueTask.FromResult(new[] { IPAddress.Loopback }),
+            };
+            using var service = new HttpFetchService(options);
+
+            var result = HttpFetchTests.Fetch(service, $"http://direct.test:{target.Port}/hello");
+
+            result.GetProperty("body").GetProperty("text").GetString().Should().Be("direct");
+            proxy.Requests.Should().Be(0);
+        }
+        finally
+        {
+            HttpClient.DefaultProxy = previous;
+        }
+    }
+}
+
+/// <summary>
+/// Minimal HTTP/1.1 responder on an ephemeral IPv4 loopback port that answers every request with a
+/// fixed 200 body, whatever its Host header — for tests that reach the server through a host name.
+/// </summary>
+internal sealed class RawHttpServer : IDisposable
+{
+    private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
+    private readonly byte[] _response;
+    private int _requests;
+
+    public RawHttpServer(string body)
+    {
+        var bytes = Encoding.UTF8.GetBytes(body);
+        _response = [.. Encoding.ASCII.GetBytes(
+            $"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {bytes.Length}\r\nConnection: close\r\n\r\n"), .. bytes];
+        _listener.Start();
+        Port = ((IPEndPoint)_listener.LocalEndpoint).Port;
+        new Thread(AcceptLoop) { IsBackground = true, Name = "ryn-raw-http-test-server" }.Start();
+    }
+
+    public int Port { get; }
+
+    /// <summary>Requests answered so far.</summary>
+    public int Requests => Volatile.Read(ref _requests);
+
+    private void AcceptLoop()
+    {
+        while (true)
+        {
+            TcpClient client;
+            try
+            {
+                client = _listener.AcceptTcpClient();
+            }
+            catch (Exception exception) when (exception is not OutOfMemoryException)
+            {
+                return; // listener stopped
+            }
+
+            try
+            {
+                using (client)
+                {
+                    var stream = client.GetStream();
+                    var head = new StringBuilder();
+                    var buffer = new byte[4096];
+                    int read;
+                    while (!head.ToString().Contains("\r\n\r\n", StringComparison.Ordinal)
+                           && (read = stream.Read(buffer, 0, buffer.Length)) > 0)
+                        head.Append(Encoding.ASCII.GetString(buffer, 0, read));
+                    Interlocked.Increment(ref _requests);
+                    stream.Write(_response);
+                }
+            }
+            catch (Exception exception) when (exception is not OutOfMemoryException)
+            {
+                // A failing connection must not kill the accept loop.
+            }
+        }
+    }
+
+    public void Dispose() => _listener.Dispose();
 }

@@ -7,11 +7,11 @@ using System.Text.Json;
 namespace Ryn.Plugins.Http;
 
 /// <summary>One fetch as received from the page.</summary>
-/// <param name="Url">Absolute http(s) URL.</param>
+/// <param name="Url">Absolute http(s) URL. URLs with embedded credentials (<c>user:pass@</c>) are rejected.</param>
 /// <param name="Method">HTTP method; defaults to GET.</param>
 /// <param name="Headers">Request headers as name → value pairs (validated against the forbidden list).</param>
-/// <param name="BodyText">Text body (UTF-8 encoded).</param>
-/// <param name="BodyBase64">Binary body (base64).</param>
+/// <param name="BodyText">Text body (UTF-8 encoded). Mutually exclusive with <paramref name="BodyBase64"/>.</param>
+/// <param name="BodyBase64">Binary body (base64). Mutually exclusive with <paramref name="BodyText"/>.</param>
 /// <param name="ResponseType">"text" (default) or "base64" for the returned body.</param>
 public sealed record FetchRequest(
     string Url,
@@ -25,11 +25,19 @@ public sealed record FetchRequest(
 /// Executes <c>http.fetch</c> requests under the app's <see cref="HttpOptions"/> policy:
 /// scheme allowlist, deny-by-default URL scopes re-checked on every redirect hop, an IP-level SSRF
 /// guard enforced inside the connection callback (so the check applies to the address actually
-/// resolved, on every hop), request/response size caps, and a timeout. No cookie jar exists — the
-/// handler has cookies disabled, so responses' Set-Cookie is ignored and never replayed.
+/// connected to, on every hop; proxies are never used), request/response size caps, and one deadline
+/// covering the whole fetch. No cookie jar exists — the handler has cookies disabled, so responses'
+/// Set-Cookie is ignored and never replayed.
 /// </summary>
 public sealed class HttpFetchService : IDisposable
 {
+    /// <summary>
+    /// <c>User-Agent</c> sent when the page sets none: a fixed product token. Many public APIs (GitHub's
+    /// included) reject requests without one, and a constant value reveals neither the app nor the
+    /// framework version. A page-supplied <c>User-Agent</c> header replaces it.
+    /// </summary>
+    internal const string DefaultUserAgent = "Ryn.Http/1.0";
+
     /// <summary>Headers the page may never set, mirroring the browser's forbidden-header list.</summary>
     private static readonly HashSet<string> ForbiddenHeaders = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -46,6 +54,7 @@ public sealed class HttpFetchService : IDisposable
     private const int ReadChunkSize = 64 * 1024;
 
     private readonly HttpOptions _options;
+    private readonly TimeSpan _timeout;
     private readonly SocketsHttpHandler _handler;
     private readonly HttpClient _client;
     private bool _disposed;
@@ -54,30 +63,34 @@ public sealed class HttpFetchService : IDisposable
     {
         ArgumentNullException.ThrowIfNull(options);
         _options = options;
+        _timeout = options.Timeout > TimeSpan.Zero ? options.Timeout : TimeSpan.FromSeconds(30);
 
         // Cookies off: the webview's cookie jar is never shared, and responses cannot seed one.
         // Auto-redirect off: every Location hop is re-validated in FetchAsync before it is followed.
+        // Proxy off: a system or environment proxy resolves and connects to the destination itself, so
+        // the resolved-IP SSRF guard in ConnectAsync would only ever see the proxy's address.
         _handler = new SocketsHttpHandler
         {
             AllowAutoRedirect = false,
             UseCookies = false,
+            UseProxy = false,
             AutomaticDecompression = DecompressionMethods.None,
             ConnectCallback = ConnectAsync,
         };
+        // HttpClient.Timeout stops counting once the response headers arrive, so it cannot bound the
+        // body read or a redirect chain; FetchAsync enforces one deadline over the whole fetch instead.
         _client = new HttpClient(_handler, disposeHandler: false)
         {
-            Timeout = options.Timeout > TimeSpan.Zero ? options.Timeout : TimeSpan.FromSeconds(30),
+            Timeout = Timeout.InfiniteTimeSpan,
         };
 
-        _client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "Ryn.Http/1.0");
+        _client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", DefaultUserAgent);
     }
 
     /// <summary>Executes a fetch and returns the result as a JSON element:
     /// <c>{ "status", "statusText", "url", "headers": [{"name","value"}], "body": {"text"|"base64"} }</c>.
-    /// Non-2xx statuses are returned as results, not thrown — matching fetch semantics.</summary>
-    // A default User-Agent: many public APIs (GitHub included) reject requests without one. The page
-    // can still override it per request.
-
+    /// Non-2xx statuses are returned as results, not thrown — matching fetch semantics. Throws
+    /// <see cref="TimeoutException"/> when <see cref="HttpOptions.Timeout"/> elapses.</summary>
     public async ValueTask<JsonElement> FetchAsync(FetchRequest request, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -86,92 +99,115 @@ public sealed class HttpFetchService : IDisposable
         if (!AllowedMethods.Contains(method))
             throw new ArgumentException($"Method '{method}' is not allowed. Permitted: GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS.");
 
+        var asBase64 = ParseResponseType(request.ResponseType);
         var body = PrepareBody(request, method);
-        var contentType = GetContentType(request.Headers);
         var headers = PrepareHeaders(request.Headers);
+        var url = ValidateUrl(request.Url);
 
-        var current = ValidateUrl(request.Url);
-        var redirects = 0;
-        while (true)
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(_timeout);
+        try
         {
-            using var httpRequest = new HttpRequestMessage(new HttpMethod(method), current);
-            foreach (var (name, value) in headers)
-                httpRequest.Headers.TryAddWithoutValidation(name, value);
+            return await SendFollowingRedirectsAsync(url, method, headers, body, asBase64, deadline.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (deadline.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+        {
+            throw new TimeoutException(
+                $"http.fetch to '{UrlScopeMatcher.Normalize(url)}' timed out after {_timeout.TotalSeconds:0.#}s (HttpOptions.Timeout).");
+        }
+    }
 
-            if (body is not null)
+    private async ValueTask<JsonElement> SendFollowingRedirectsAsync(
+        Uri current, string method, Dictionary<string, string> headers, byte[]? body, bool asBase64, CancellationToken cancellationToken)
+    {
+        for (var redirects = 0; ; redirects++)
+        {
+            Uri next;
+            HttpStatusCode status;
+            using (var httpRequest = CreateRequest(method, current, headers, body))
+            using (var response = await _client.SendAsync(httpRequest, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
+                .ConfigureAwait(false))
             {
-                var content = new ByteArrayContent(body);
-                if (contentType is not null)
-                    content.Headers.TryAddWithoutValidation("Content-Type", contentType);
-                httpRequest.Content = content;
-            }
-
-            HttpResponseMessage response;
-            try
-            {
-                response = await _client.SendAsync(httpRequest, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
-                    .ConfigureAwait(false);
-            }
-            catch (HttpRequestException)
-            {
-                throw;
-            }
-            catch (TaskCanceledException) when (!cancellationToken.IsCancellationRequested)
-            {
-                throw new TimeoutException(
-                    $"http.fetch to '{current}' timed out after {_client.Timeout.TotalSeconds:0.#}s (HttpOptions.Timeout).");
-            }
-            using (response)
-            {
-                if (IsRedirect(response.StatusCode) && response.Headers.Location is { } location)
+                if (!IsRedirect(response.StatusCode) || response.Headers.Location is not { } location)
                 {
-                    redirects++;
-                    if (redirects > _options.MaxRedirects)
-                        throw new HttpRequestException(
-                            $"Redirect limit of {_options.MaxRedirects} exceeded while fetching '{request.Url}'.");
-
-                    var next = new Uri(current, location);
-                    // Every redirect hop is re-checked against the scheme allowlist and the URL scopes
-                    // (the resolved-IP SSRF check happens again inside the connection callback).
-                    ValidateUrl(next.ToString());
-
-                    // Cross-origin hops drop credentials and, for the classic 301/302/303 statuses,
-                    // collapse the method to GET (browser behavior).
-                    if (!SameOrigin(current, next))
-                        headers.Remove("Authorization");
-                    if (method is "POST" or "PUT" or "PATCH" or "DELETE" &&
-                        response.StatusCode is System.Net.HttpStatusCode.Moved
-                            or System.Net.HttpStatusCode.Found
-                            or System.Net.HttpStatusCode.SeeOther)
-                    {
-                        method = "GET";
-                        body = null;
-                        contentType = null;
-                    }
-
-                    current = next;
-                    continue;
+                    var bytes = await ReadBodyAsync(response, cancellationToken).ConfigureAwait(false);
+                    return BuildResult(response, current, bytes, asBase64);
                 }
 
-                var bytes = await ReadBodyAsync(response, cancellationToken).ConfigureAwait(false);
-                return BuildResult(response.StatusCode, response.ReasonPhrase, current, response, bytes, request.ResponseType);
+                if (redirects >= _options.MaxRedirects)
+                    throw new HttpRequestException(
+                        $"Redirect limit of {_options.MaxRedirects} exceeded at '{UrlScopeMatcher.Normalize(current)}'.");
+                next = new Uri(current, location);
+                status = response.StatusCode;
             }
+
+            // Every redirect hop is re-checked against the scheme allowlist and the URL scopes
+            // (the resolved-IP SSRF check happens again inside the connection callback).
+            ValidateUri(next);
+
+            // Cross-origin hops drop credentials; the method/body rewrite follows the fetch spec.
+            if (!SameOrigin(current, next))
+                headers.Remove("Authorization");
+            if (RedirectBecomesGet(status, method))
+            {
+                method = "GET";
+                body = null;
+            }
+            current = next;
+        }
+    }
+
+    /// <summary>Builds one hop's request. Content-* headers ride on the body; without a body there is
+    /// nothing for them to describe, so they are dropped (a GET carrying Content-Type is harmless in a
+    /// browser too).</summary>
+    private static HttpRequestMessage CreateRequest(string method, Uri url, Dictionary<string, string> headers, byte[]? body)
+    {
+        var request = new HttpRequestMessage(new HttpMethod(method), url);
+        try
+        {
+            if (body is not null)
+                request.Content = new ByteArrayContent(body);
+            foreach (var (name, value) in headers)
+            {
+                if (!request.Headers.TryAddWithoutValidation(name, value))
+                    request.Content?.Headers.TryAddWithoutValidation(name, value);
+            }
+            return request;
+        }
+        catch
+        {
+            request.Dispose();
+            throw;
         }
     }
 
     #region Validation
 
-    /// <summary>Validates a URL (or a redirect hop) against the scheme allowlist and the URL scopes.
+    /// <summary>Parses and validates a URL against the scheme allowlist and the URL scopes.
     /// Deny-by-default: no scopes configured means nothing is reachable.</summary>
     internal Uri ValidateUrl(string url)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri))
+            throw new ArgumentException($"'{url}' is not an absolute http or https URL.");
+        ValidateUri(uri);
+        return uri;
+    }
+
+    /// <summary>Validates a request URL or a redirect hop. The parsed <see cref="Uri"/> itself is checked
+    /// (never a string round-trip of it), so the URL that is validated is exactly the one requested.</summary>
+    private void ValidateUri(Uri uri)
     {
         if (_options.AccessDenied)
             throw new UnauthorizedAccessException(
                 "http.fetch is denied by capability policy: ryn.json declares an empty 'http.urlScope' (deny-all).");
 
-        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri)
-            || uri.Scheme is not ("http" or "https"))
-            throw new ArgumentException($"'{url}' is not an absolute http or https URL.");
+        if (uri.Scheme is not ("http" or "https"))
+            throw new ArgumentException($"'{uri.Scheme}:' URLs are not supported; http.fetch only fetches http and https URLs.");
+
+        // Same rule as the browser's fetch(): credentials never ride in the URL, where they are easy to
+        // confuse with the host (https://allowed.example@evil.example/) and end up in logs.
+        if (uri.UserInfo.Length > 0)
+            throw new ArgumentException("URLs with embedded credentials are not allowed; send an Authorization header instead.");
 
         if (!_options.AllowedSchemes.Contains(uri.Scheme, StringComparer.OrdinalIgnoreCase))
             throw new UnauthorizedAccessException(
@@ -188,8 +224,6 @@ public sealed class HttpFetchService : IDisposable
 
         if (_options.CapabilityScopes.Count > 0 && !UrlScopeMatcher.IsAllowed(_options.CapabilityScopes, uri))
             throw new UnauthorizedAccessException($"URL '{UrlScopeMatcher.Normalize(uri)}' is not within the ryn.json 'http.urlScope' scopes.");
-
-        return uri;
     }
 
     private static bool IsRedirect(HttpStatusCode status) =>
@@ -199,16 +233,34 @@ public sealed class HttpFetchService : IDisposable
             or HttpStatusCode.TemporaryRedirect
             or HttpStatusCode.PermanentRedirect;
 
+    /// <summary>Fetch-spec redirect rewrite: 301/302 turn a POST into a GET, 303 turns anything but
+    /// GET/HEAD into a GET; 307/308 always keep the method and body.</summary>
+    private static bool RedirectBecomesGet(HttpStatusCode status, string method) =>
+        (status is HttpStatusCode.Moved or HttpStatusCode.Found && method == "POST")
+        || (status == HttpStatusCode.SeeOther && method is not ("GET" or "HEAD"));
+
     private static bool SameOrigin(Uri a, Uri b) =>
         a.Scheme.Equals(b.Scheme, StringComparison.OrdinalIgnoreCase)
         && a.IdnHost.Equals(b.IdnHost, StringComparison.OrdinalIgnoreCase)
         && a.Port == b.Port;
+
+    private static bool ParseResponseType(string? responseType)
+    {
+        if (responseType is null || responseType.Equals("text", StringComparison.OrdinalIgnoreCase))
+            return false;
+        if (responseType.Equals("base64", StringComparison.OrdinalIgnoreCase))
+            return true;
+        throw new ArgumentException($"responseType '{responseType}' is not supported; use \"text\" or \"base64\".");
+    }
 
     /// <summary>Decodes and caps the outgoing request body before anything is sent.</summary>
     private byte[]? PrepareBody(FetchRequest request, string method)
     {
         if (request.BodyText is null && request.BodyBase64 is null)
             return null;
+
+        if (request.BodyText is not null && request.BodyBase64 is not null)
+            throw new ArgumentException("Pass either bodyText or bodyBase64, not both.");
 
         if (method is "GET" or "HEAD")
             throw new ArgumentException($"Method {method} cannot carry a request body.");
@@ -236,20 +288,8 @@ public sealed class HttpFetchService : IDisposable
         return bytes;
     }
 
-    private static string? GetContentType(IReadOnlyDictionary<string, string>? headers)
-    {
-        if (headers is null)
-            return null;
-        foreach (var (name, value) in headers)
-        {
-            if (name.Equals("Content-Type", StringComparison.OrdinalIgnoreCase))
-                return value;
-        }
-        return null;
-    }
-
-    /// <summary>Validates user-supplied headers against the forbidden list and returns a mutable copy
-    /// (minus Content-Type, which rides on the content).</summary>
+    /// <summary>Validates user-supplied headers — well-formed names and values, nothing on the forbidden
+    /// list — and returns a mutable copy (redirects may drop <c>Authorization</c> from it).</summary>
     private static Dictionary<string, string> PrepareHeaders(IReadOnlyDictionary<string, string>? headers)
     {
         var prepared = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -258,19 +298,33 @@ public sealed class HttpFetchService : IDisposable
 
         foreach (var (name, value) in headers)
         {
-            ArgumentException.ThrowIfNullOrWhiteSpace(name);
-            var trimmed = name.Trim();
-            if (ForbiddenHeaders.Contains(trimmed)
-                || trimmed.StartsWith("Sec-", StringComparison.OrdinalIgnoreCase)
-                || trimmed.StartsWith("Proxy-", StringComparison.OrdinalIgnoreCase))
+            ArgumentNullException.ThrowIfNull(value);
+            if (!IsToken(name))
+                throw new ArgumentException($"'{name}' is not a valid HTTP header name.");
+            if (value.AsSpan().IndexOfAny('\r', '\n', '\0') >= 0)
+                throw new ArgumentException($"The value of header '{name}' contains a line break or NUL character.");
+            if (ForbiddenHeaders.Contains(name)
+                || name.StartsWith("Sec-", StringComparison.OrdinalIgnoreCase)
+                || name.StartsWith("Proxy-", StringComparison.OrdinalIgnoreCase))
             {
-                throw new ArgumentException($"Header '{trimmed}' may not be set from the page (forbidden header).");
+                throw new ArgumentException($"Header '{name}' may not be set from the page (forbidden header).");
             }
-            if (trimmed.Equals("Content-Type", StringComparison.OrdinalIgnoreCase))
-                continue; // applied to the content instead
-            prepared[trimmed] = value;
+            prepared[name] = value;
         }
         return prepared;
+    }
+
+    /// <summary>RFC 9110 token: visible ASCII except the separator characters.</summary>
+    private static bool IsToken(string name)
+    {
+        if (string.IsNullOrEmpty(name))
+            return false;
+        foreach (var c in name)
+        {
+            if (c <= ' ' || c >= '\x7F' || "\"(),/:;<=>?@[\\]{}".Contains(c, StringComparison.Ordinal))
+                return false;
+        }
+        return true;
     }
 
     #endregion
@@ -279,9 +333,9 @@ public sealed class HttpFetchService : IDisposable
 
     /// <summary>
     /// Connection callback: resolves the host here so the SSRF guard sees the addresses the connection
-    /// will actually use — not just the host name — and pins the connection to the first permitted
-    /// address. Runs for the initial request <em>and</em> every redirect hop, because each hop opens a
-    /// fresh connection through this callback.
+    /// will actually use — not just the host name — and connects to those checked addresses directly,
+    /// so DNS cannot answer differently between the check and the connect. Runs for the initial request
+    /// <em>and</em> every redirect hop that needs a new connection.
     /// </summary>
     private async ValueTask<Stream> ConnectAsync(SocketsHttpConnectionContext context, CancellationToken cancellationToken)
     {
@@ -292,32 +346,45 @@ public sealed class HttpFetchService : IDisposable
         if (addresses.Length == 0)
             throw new HttpRequestException($"'{host}' could not be resolved to any address.");
 
-        if (!_options.AllowPrivateNetworks && PrivateNetworkGuard.AnyPrivate(addresses))
+        if (!_options.AllowPrivateNetworks)
         {
-            var offender = addresses.First(PrivateNetworkGuard.IsPrivate);
-            throw new HttpRequestException(
-                $"Blocked: '{host}' resolves to private/loopback/link-local address {offender} (SSRF guard). " +
-                "Set HttpOptions.AllowPrivateNetworks to allow local destinations.");
+            foreach (var address in addresses)
+            {
+                if (PrivateNetworkGuard.IsPrivate(address))
+                    throw new HttpRequestException(
+                        $"Blocked: '{host}' resolves to private/loopback/link-local address {address} (SSRF guard). " +
+                        "Set HttpOptions.AllowPrivateNetworks to allow local destinations.");
+            }
         }
 
-        var chosen = _options.AllowPrivateNetworks
-            ? addresses[0]
-            : addresses.First(a => !PrivateNetworkGuard.IsPrivate(a));
-        // CA2000 is a false positive here: on success the socket's ownership transfers to the returned
-        // NetworkStream (ownsSocket: true); on failure it is disposed in the catch below.
+        // Every answer passed the guard: try them in resolver order (an unreachable IPv6 answer must not
+        // fail a host that is reachable over IPv4).
+        SocketException? lastError = null;
+        foreach (var address in addresses)
+        {
+            var target = address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address;
+            // CA2000 is a false positive here: on success the socket's ownership transfers to the returned
+            // NetworkStream (ownsSocket: true); on failure it is disposed in the catch blocks below.
 #pragma warning disable CA2000
-        var socket = new Socket(chosen.AddressFamily, SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
+            var socket = new Socket(target.AddressFamily, SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
 #pragma warning restore CA2000
-        try
-        {
-            await socket.ConnectAsync(new IPEndPoint(chosen, port), cancellationToken).ConfigureAwait(false);
-            return new NetworkStream(socket, ownsSocket: true);
+            try
+            {
+                await socket.ConnectAsync(new IPEndPoint(target, port), cancellationToken).ConfigureAwait(false);
+                return new NetworkStream(socket, ownsSocket: true);
+            }
+            catch (SocketException ex)
+            {
+                socket.Dispose();
+                lastError = ex;
+            }
+            catch
+            {
+                socket.Dispose();
+                throw;
+            }
         }
-        catch
-        {
-            socket.Dispose();
-            throw;
-        }
+        throw lastError!;
     }
 
     private async ValueTask<IPAddress[]> ResolveAddressesAsync(string host, CancellationToken cancellationToken)
@@ -328,8 +395,7 @@ public sealed class HttpFetchService : IDisposable
         if (_options.AddressResolver is { } resolver)
             return await resolver(host, cancellationToken).ConfigureAwait(false);
 
-        var resolved = await Dns.GetHostAddressesAsync(host, cancellationToken).ConfigureAwait(false);
-        return resolved;
+        return await Dns.GetHostAddressesAsync(host, cancellationToken).ConfigureAwait(false);
     }
 
     #endregion
@@ -360,29 +426,23 @@ public sealed class HttpFetchService : IDisposable
         return buffer.ToArray();
     }
 
-    private static JsonElement BuildResult(
-        HttpStatusCode status,
-        string? reasonPhrase,
-        Uri url,
-        HttpResponseMessage response,
-        byte[] body,
-        string? responseType)
+    private static JsonElement BuildResult(HttpResponseMessage response, Uri url, byte[] body, bool asBase64)
     {
-        var asBase64 = string.Equals(responseType, "base64", StringComparison.OrdinalIgnoreCase);
-
         var buffer = new MemoryStream();
         using (var writer = new Utf8JsonWriter(buffer))
         {
             writer.WriteStartObject();
-            writer.WriteNumber("status", (int)status);
-            writer.WriteString("statusText", reasonPhrase ?? string.Empty);
-            writer.WriteString("url", url.ToString());
+            writer.WriteNumber("status", (int)response.StatusCode);
+            writer.WriteString("statusText", response.ReasonPhrase ?? string.Empty);
+            writer.WriteString("url", url.AbsoluteUri);
 
             writer.WriteStartArray("headers");
             foreach (var header in EnumerateHeaders(response))
             {
-                if (header.Name is "Set-Cookie" or "Set-Cookie2")
-                    continue; // no cookie jar: never hand Set-Cookie back to the page
+                // No cookie jar: never hand Set-Cookie back to the page.
+                if (header.Name.Equals("Set-Cookie", StringComparison.OrdinalIgnoreCase)
+                    || header.Name.Equals("Set-Cookie2", StringComparison.OrdinalIgnoreCase))
+                    continue;
                 writer.WriteStartObject();
                 writer.WriteString("name", header.Name);
                 writer.WriteString("value", header.Value);
@@ -401,7 +461,8 @@ public sealed class HttpFetchService : IDisposable
             writer.WriteEndObject();
             writer.Flush();
         }
-        return JsonDocument.Parse(buffer.ToArray()).RootElement.Clone();
+        using var document = JsonDocument.Parse(buffer.ToArray());
+        return document.RootElement.Clone();
     }
 
     private static IEnumerable<(string Name, string Value)> EnumerateHeaders(HttpResponseMessage response)
