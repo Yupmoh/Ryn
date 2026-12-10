@@ -465,6 +465,7 @@ docs/
 - [Dev Loop](https://github.com/Yupmoh/Ryn/blob/main/docs/dev-loop.md): `ryn dev` in-place page reload, auto-started dev servers, and framework targeting
 - [Custom Title Bars](https://github.com/Yupmoh/Ryn/blob/main/docs/custom-title-bars.md): frameless title bars, the `data-webview-*` contract, and window controls
 - [Multi-window](https://github.com/Yupmoh/Ryn/blob/main/docs/multi-window.md): opening and managing multiple windows
+- [Desktop Integration](https://github.com/Yupmoh/Ryn/blob/main/docs/desktop-integration.md): single-instance and launch-at-login (autostart)
 - [WebView Panes](https://github.com/Yupmoh/Ryn/blob/main/docs/webview-panes.md): embedded browser panes — layout, sessions, find/screenshot/downloads, lifecycle
 - [Window Backdrop](https://github.com/Yupmoh/Ryn/blob/main/docs/window-backdrop.md): translucent backdrop materials (vibrancy / acrylic / mica)
 - [Notifications](https://github.com/Yupmoh/Ryn/blob/main/docs/notifications.md): sending notifications and handling activation events

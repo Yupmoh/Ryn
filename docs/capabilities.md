@@ -39,7 +39,7 @@ The file has independent top-level objects:
 
 Keys are **plugin prefixes** (the part before the dot in a command name). `app` is the
 prefix for your own `[RynCommand("app.*")]` methods; each plugin owns its own prefix
-(`fs`, `shell`, `terminal`, `clipboard`, `dialog`, `notification`, `audio`, `tray`, `menubar`, `badge`, `globalShortcut`, `webviewPane`, `updater`, `store`, `http`).
+(`fs`, `shell`, `terminal`, `clipboard`, `dialog`, `notification`, `audio`, `tray`, `menubar`, `badge`, `globalShortcut`, `webviewPane`, `updater`, `store`, `http`, `autostart`).
 
 Each value is one of three forms:
 
@@ -137,6 +137,14 @@ over the legacy binary-only `commands` list.
 - **Never allowlist an interpreter** (`bash`, `sh`, `cmd.exe`, `powershell`) or a flexible
   tool (`env`, `xargs`, `find`, `cat`) — that turns `shell.execute` into arbitrary code
   execution and defeats the sandbox.
+
+## The `app` prefix and framework events
+
+`app.*` commands are yours to define. The framework also emits one JavaScript event under
+this prefix: `app.secondInstance`, the single-instance notification (see
+[desktop-integration.md](desktop-integration.md)). Its name is capability-checked exactly
+like a command, so an app granting `"app": { "allow": ["greet"] }` does not deliver the
+event while `"app": true` does.
 
 ## Terminal sessions
 
