@@ -26,21 +26,27 @@ public sealed class CapabilityScope
     /// <summary>URL schemes <c>shell.open</c> is allowed to launch (e.g. <c>http</c>, <c>https</c>, <c>mailto</c>).</summary>
     public IReadOnlyList<string>? AllowedSchemes { get; }
 
+    /// <summary>URL glob scopes (<c>urlScope</c> in <c>ryn.json</c>), e.g. <c>https://api.example.com/**</c>.</summary>
+    public IReadOnlyList<string>? AllowedUrls { get; }
+
     public CapabilityScope(
         IReadOnlyList<string>? allowedPaths,
         IReadOnlyList<string>? allowedCommands,
         IReadOnlyList<CommandScope>? commandScopes = null,
-        IReadOnlyList<string>? allowedSchemes = null)
+        IReadOnlyList<string>? allowedSchemes = null,
+        IReadOnlyList<string>? allowedUrls = null)
     {
         AllowedPaths = allowedPaths;
         AllowedCommands = allowedCommands;
         CommandScopes = commandScopes;
         AllowedSchemes = allowedSchemes;
+        AllowedUrls = allowedUrls;
     }
 
     public bool HasPathPolicy => AllowedPaths is not null;
     public bool HasCommandPolicy => AllowedCommands is not null || CommandScopes is not null;
     public bool HasSchemePolicy => AllowedSchemes is not null;
+    public bool HasUrlPolicy => AllowedUrls is not null;
 }
 
 /// <summary>A single allowed binary plus the constraints on the arguments it may receive.</summary>

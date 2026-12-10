@@ -247,6 +247,7 @@ public static partial class RynCapabilitiesLoader
         List<string>? commands = null;
         List<CommandScope>? commandScopes = null;
         List<string>? schemes = null;
+        List<string>? urls = null;
 
         if (pluginElement.TryGetProperty("scope", out var scopeArray)
             && scopeArray.ValueKind == JsonValueKind.Array)
@@ -320,14 +321,29 @@ public static partial class RynCapabilitiesLoader
             }
         }
 
-        if (paths is null && commands is null && commandScopes is null && schemes is null)
+        // URL scopes (http plugin): "urlScope": ["https://api.example.com/**"]. Unlike fs scope these
+        // are URL globs and are kept verbatim — no path resolution — so a URL is matched against the
+        // pattern the app author wrote. An empty "urlScope": [] is an explicit deny-all.
+        if (pluginElement.TryGetProperty("urlScope", out var urlScopeArray)
+            && urlScopeArray.ValueKind == JsonValueKind.Array)
+        {
+            urls = [];
+            foreach (var item in urlScopeArray.EnumerateArray())
+            {
+                if (item.GetString() is { } u)
+                    urls.Add(u);
+            }
+        }
+
+        if (paths is null && commands is null && commandScopes is null && schemes is null && urls is null)
             return null;
 
         return new CapabilityScope(
             paths?.AsReadOnly(),
             commands?.AsReadOnly(),
             commandScopes?.AsReadOnly(),
-            schemes?.AsReadOnly());
+            schemes?.AsReadOnly(),
+            urls?.AsReadOnly());
     }
 
     internal static string ResolveScopePath(string raw)

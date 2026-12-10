@@ -360,6 +360,18 @@ internal static class Emitter
             return;
         }
 
+        // JsonElement is the verbatim-passthrough kind. For the OPTIONAL form (`JsonElement x = default`),
+        // a MISSING (or JSON-null) argument binds default(JsonElement) (ValueKind Undefined — the command
+        // decides what "absent" means); the old null-default path produced a `? null : element`
+        // conditional that did not even compile. A required `JsonElement x` falls through to the normal
+        // missing-argument guard below.
+        if (p.IsJsonElement && p.HasDefault)
+        {
+            var jsonElementRead = BuildReadExpression(p, index, camelName, commandName, jsonContextType);
+            sb.AppendLine($"                var __p{index} = (!__has{index} || __prop{index}.ValueKind == System.Text.Json.JsonValueKind.Null) ? default : {jsonElementRead};");
+            return;
+        }
+
         // Build the expression that reads a PRESENT, non-null property into the parameter's type. This is the
         // body that runs once the missing/null preconditions below are satisfied.
         var read = BuildReadExpression(p, index, camelName, commandName, jsonContextType);
