@@ -33,7 +33,7 @@ internal static class DiagnosticDescriptors
     public static readonly DiagnosticDescriptor AsyncMethod = new(
         id: "RYNCB004",
         title: "Callback method must be synchronous",
-        messageFormat: "Callback method '{0}' cannot be async; navigation callbacks run synchronously",
+        messageFormat: "Callback method '{0}' cannot be async; Ryn callbacks run synchronously on the UI thread",
         category: Category,
         defaultSeverity: DiagnosticSeverity.Error,
         isEnabledByDefault: true);
