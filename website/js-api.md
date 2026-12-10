@@ -42,7 +42,9 @@ or Ryn's local server) or, in dev-server mode, to Ryn's loopback IPC server. Eac
 carries a random token, unique to each webview, that Ryn injects alongside the bridge; your
 code never handles it. A page loaded from a remote URL (via `opts.Url`) still gets
 `window.__ryn`, but its relative IPC requests go to the remote server, so IPC does not work
-there; Ryn writes a warning to the page console when it loads such a page.
+there; Ryn writes a warning to the page console when it loads such a page. A window a page
+opens with `window.open` over a URL whose origin the app does not already trust gets no
+`window.__ryn` at all (see [multi-window](../docs/multi-window.md)).
 
 ## `window.__ryn.on(event, callback)`
 

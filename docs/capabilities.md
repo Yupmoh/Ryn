@@ -245,7 +245,7 @@ explicit deny-all.
 | Key | Type | Used by | Meaning |
 |-----|------|---------|---------|
 | `identifier` | string | macOS, Windows | Reverse-DNS app id (e.g. `com.example.myapp`). Default `com.ryn.<project name>`. |
-| `version` | string | all | Bundle version. Default `1.0.0`. |
+| `version` | string | all | Bundle version. Default `1.0.0`; `--version` takes precedence. |
 | `icon` | string | all | Path to a PNG/`.icns`/`.ico`; `--icon` takes precedence. |
 | `sign` | string | macOS | Signing identity; `--sign` takes precedence. |
 | `manufacturer` | string | Windows | Vendor name written into the installer metadata. Default: the project name. |

@@ -62,7 +62,7 @@
           "items": {
             "type": "string"
           },
-          "description": "Filesystem path scope for fs.* commands. `$APP_DATA` expands to the app base directory; `*`, `**` and `?` are globs; an empty array denies every path."
+          "description": "Filesystem path scope for fs.* commands. Entries are resolved once at load against the app base directory, never the working directory; `$APP_DATA` expands to the app base directory; `*`, `**` and `?` are globs; an empty array denies every path."
         },
         "scopedCommands": {
           "type": "array",
@@ -107,7 +107,7 @@
         "name": {
           "type": "string",
           "minLength": 1,
-          "description": "Command binary, resolved on PATH. Never allow-list an interpreter (bash, sh, cmd.exe, powershell) or a flexible tool (env, xargs, find, cat)."
+          "description": "Command binary, resolved on absolute PATH entries; a name with a path separator is a path, and a relative one resolves against the app base directory. Never allow-list an interpreter (bash, sh, cmd.exe, powershell) or a flexible tool (env, xargs, find, cat)."
         },
         "args": {
           "type": "array",
@@ -146,7 +146,7 @@
         },
         "version": {
           "type": "string",
-          "description": "Bundle version. Default: 1.0.0."
+          "description": "Bundle version. Default: 1.0.0; `ryn bundle --version` takes precedence."
         },
         "icon": {
           "type": "string",
