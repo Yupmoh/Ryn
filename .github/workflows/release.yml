@@ -51,7 +51,7 @@ jobs:
             rid: osx-x64
             binary: Ryn.Cli
             asset: ryn-osx-x64
-          - os: ubuntu-latest
+          - os: ubuntu-24.04
             rid: linux-x64
             binary: Ryn.Cli
             asset: ryn-linux-x64

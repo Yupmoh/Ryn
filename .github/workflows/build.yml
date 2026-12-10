@@ -47,11 +47,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-latest
+          - os: ubuntu-24.04
             rid: linux-x64
             archive-ext: .tar.gz
             configuration: Debug
-          - os: ubuntu-latest
+          - os: ubuntu-24.04
             rid: linux-x64
             archive-ext: .tar.gz
             configuration: Release
