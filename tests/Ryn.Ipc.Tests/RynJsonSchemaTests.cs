@@ -24,11 +24,18 @@ public sealed class RynJsonSchemaTests
     // shared instance is fine: evaluation is read-only.
     private static readonly JsonSchema Schema = JsonSchema.FromFile(SchemaPath());
 
+    // The hand-written manifests only: build output (bin/, obj/) carries copies of them, which would
+    // make the case list depend on what happens to be built.
     public static IEnumerable<object[]> RepoManifests()
     {
         var root = RepoRoot();
-        foreach (var path in Directory.EnumerateFiles(Path.Combine(root, "samples"), "ryn.json", SearchOption.AllDirectories))
-            yield return [path];
+        var samples = Path.Combine(root, "samples");
+        foreach (var path in Directory.EnumerateFiles(samples, "ryn.json", SearchOption.AllDirectories).Order(StringComparer.Ordinal))
+        {
+            var segments = Path.GetRelativePath(samples, path).Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            if (!segments.Any(segment => segment is "bin" or "obj" or "node_modules"))
+                yield return [path];
+        }
         yield return [Path.Combine(root, "templates", "ryn-app", "ryn.json")];
     }
 
@@ -64,7 +71,9 @@ public sealed class RynJsonSchemaTests
                   ],
                   "open": { "schemes": ["https", "mailto"] }
                 },
-                "terminal": { "allow": ["create", "attach"] }
+                "terminal": { "allow": ["create", "attach"] },
+                "http": { "allow": ["fetch"], "urlScope": ["https://api.example.com/**"] },
+                "store": true
               },
               "bundle": {
                 "identifier": "com.example.myapp",
@@ -75,7 +84,8 @@ public sealed class RynJsonSchemaTests
                 "categories": "Development;",
                 "comment": "An example app",
                 "deepLinkSchemes": ["myapp"]
-              }
+              },
+              "dev": { "command": "npm run dev", "url": "http://localhost:5173" }
             }
             """;
 
@@ -87,25 +97,28 @@ public sealed class RynJsonSchemaTests
         caps.GetScope("fs")!.AllowedPaths.Should().HaveCount(2);
         caps.GetScope("shell")!.CommandScopes.Should().HaveCount(3);
         caps.GetScope("shell")!.AllowedSchemes.Should().Equal("https", "mailto");
+        caps.GetScope("http")!.AllowedUrls.Should().Equal("https://api.example.com/**");
         var denied = () => caps.ThrowIfDenied("dialog.save");
         denied.Should().Throw<RynCommandDeniedException>();
     }
 
     [Fact]
-    public void Schema_DeclaresEveryKeyTheLoaderAndBundlerRead()
+    public void Schema_DeclaresEveryKeyRynReads()
     {
         // Ryn reads ryn.json with JsonElement.TryGetProperty: RynCapabilitiesLoader for the capabilities
-        // object and `ryn bundle` for the bundle object. Every key either reads must be declared in the
-        // schema, otherwise a key added to the runtime without the schema becomes a false editor error.
+        // object, `ryn bundle` for the bundle object and `ryn dev` for the dev object. Every key they read
+        // must be declared in the schema, otherwise a key added to the code without the schema becomes a
+        // false editor error.
         var root = RepoRoot();
         var readKeys = new[]
             {
                 Path.Combine(root, "src", "Ryn.Ipc", "RynCapabilitiesLoader.cs"),
                 Path.Combine(root, "src", "Ryn.Cli", "Commands", "BundleCommand.cs"),
+                Path.Combine(root, "src", "Ryn.Cli", "Commands", "DevSettings.cs"),
             }
             .SelectMany(file => Regex.Matches(File.ReadAllText(file), @"TryGetProperty\(""([^""]+)""").Select(m => m.Groups[1].Value))
             .ToHashSet(StringComparer.Ordinal);
-        readKeys.Should().Contain(["capabilities", "scopedCommands", "bundle", "comment"], "the source scan must find the keys it guards");
+        readKeys.Should().Contain(["capabilities", "scopedCommands", "urlScope", "bundle", "comment", "dev", "url"], "the source scan must find the keys it guards");
 
         using var schema = JsonDocument.Parse(File.ReadAllText(SchemaPath()));
         var declared = new HashSet<string>(StringComparer.Ordinal);
