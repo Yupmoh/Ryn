@@ -1,4 +1,3 @@
-using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
@@ -53,7 +52,8 @@ public sealed partial class StoreService : IDisposable
     /// <summary>Creates the service. The data directory is <see cref="StoreOptions.DataDirectory"/> when
     /// set; otherwise <c>&lt;LocalAppData&gt;/Ryn/&lt;applicationId&gt;/store</c> from <paramref name="paths"/>
     /// (the platform defaults when null), where a null <paramref name="applicationId"/> falls back to the
-    /// entry assembly name. The directory is created private to the current user.</summary>
+    /// framework's per-app id rule (the entry assembly name). The directory is created private to the
+    /// current user.</summary>
     public StoreService(
         StoreOptions options,
         IRynPaths? paths = null,
@@ -66,7 +66,7 @@ public sealed partial class StoreService : IDisposable
         var directory = options.DataDirectory;
         if (string.IsNullOrWhiteSpace(directory))
         {
-            var id = string.IsNullOrWhiteSpace(applicationId) ? InferApplicationId() : applicationId;
+            var id = string.IsNullOrWhiteSpace(applicationId) ? new RynOptions().AppUniqueId : applicationId;
             if (id is "." or ".." || id.IndexOfAny(['/', '\\']) >= 0 || Path.IsPathRooted(id))
                 throw new ArgumentException(
                     $"Application id '{id}' cannot be used as a directory name (no path separators, '.' or '..').",
@@ -578,12 +578,6 @@ public sealed partial class StoreService : IDisposable
         [LoggerMessage(Level = LogLevel.Error, Message =
             "Ryn store '{Store}': flush failed; the data stays in memory and will be retried")]
         public static partial void FlushFailed(ILogger logger, string store, Exception error);
-    }
-
-    private static string InferApplicationId()
-    {
-        var name = Assembly.GetEntryAssembly()?.GetName().Name;
-        return string.IsNullOrWhiteSpace(name) ? "app" : name;
     }
 
     private static void ValidateRawJson(string valueJson)

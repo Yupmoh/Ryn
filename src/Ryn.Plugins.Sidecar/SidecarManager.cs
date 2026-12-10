@@ -36,7 +36,7 @@ public sealed class SidecarManager : ISidecarManager
             _sidecars.Add(pair.Key, new ManagedSidecar(pair.Value, options));
 
         var applicationKey = Convert.ToHexString(
-            SHA256.HashData(Encoding.UTF8.GetBytes(applicationOptions.ApplicationId)));
+            SHA256.HashData(Encoding.UTF8.GetBytes(applicationOptions.AppUniqueId)));
         _lockDirectory = Path.Combine(paths.LocalAppData, "Ryn", "sidecars", applicationKey);
         CreatePrivateDirectory(_lockDirectory);
     }

@@ -18,16 +18,11 @@ public static class StoreServiceCollectionExtensions
         var options = new StoreOptions();
         configure?.Invoke(options);
         services.AddSingleton(options);
-        services.AddSingleton(sp =>
-        {
-            var app = sp.GetService<RynOptions>();
-            var applicationId = app is not null && app.IsSet(nameof(RynOptions.ApplicationId)) ? app.ApplicationId : null;
-            return new StoreService(
-                sp.GetRequiredService<StoreOptions>(),
-                sp.GetService<IRynPaths>(),
-                applicationId,
-                sp.GetService<ILogger<StoreService>>());
-        });
+        services.AddSingleton(sp => new StoreService(
+            sp.GetRequiredService<StoreOptions>(),
+            sp.GetService<IRynPaths>(),
+            sp.GetService<RynOptions>()?.AppUniqueId,
+            sp.GetService<ILogger<StoreService>>()));
         services.AddSingleton<StorePlugin>();
         services.AddSingleton<IRynPlugin>(sp => sp.GetRequiredService<StorePlugin>());
         services.AddStoreCommands(); // generated

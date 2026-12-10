@@ -218,8 +218,7 @@ public sealed class AutostartServiceTests
     private static AutostartService CreateService(
         FakeBackend backend,
         Action<AutostartOptions>? configure = null,
-        RynOptions? appOptions = null,
-        string entryAssembly = "EntryApp")
+        RynOptions? appOptions = null)
     {
         var options = new AutostartOptions();
         configure?.Invoke(options);
@@ -227,7 +226,6 @@ public sealed class AutostartServiceTests
             backend,
             options,
             appOptions ?? new RynOptions { ApplicationId = "com.example.service", Title = "Service App" },
-            entryAssembly,
             static () => "/opt/app/app");
     }
 
@@ -247,12 +245,11 @@ public sealed class AutostartServiceTests
     }
 
     [Fact]
-    public void EntryName_WithoutAnApplicationIdUsesTheEntryAssemblyNotTheSharedDefault()
+    public void EntryName_WithoutAnApplicationIdUsesTheFrameworkAppKeyNotTheSharedDefault()
     {
-        var first = CreateService(new FakeBackend(), appOptions: new RynOptions(), entryAssembly: "FirstApp");
-        var second = CreateService(new FakeBackend(), appOptions: new RynOptions(), entryAssembly: "SecondApp");
-        first.EntryName.Should().Be("FirstApp");
-        second.EntryName.Should().Be("SecondApp");
+        var service = CreateService(new FakeBackend(), appOptions: new RynOptions());
+        service.EntryName.Should().Be(System.Reflection.Assembly.GetEntryAssembly()!.GetName().Name)
+            .And.NotBe("com.ryn.app", "the unset ApplicationId default is shared by every Ryn app");
     }
 
     [Fact]

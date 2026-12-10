@@ -23,11 +23,10 @@ public sealed class AutostartService
         IAutostartBackend backend,
         AutostartOptions options,
         RynOptions appOptions,
-        string? entryAssemblyName,
         Func<string>? resolveExecutablePath = null)
     {
         _backend = backend;
-        EntryName = options.EntryName ?? appOptions.ResolveAppUniqueId(entryAssemblyName);
+        EntryName = options.EntryName ?? appOptions.AppUniqueId;
         AutostartPaths.ValidateEntryName(EntryName);
         _defaultArgs = [.. options.Args];
         _displayName = appOptions.Title;

@@ -235,11 +235,13 @@ internal sealed unsafe class NativeAppHost : IDisposable
         lock (_windowsGate)
         {
             var id = ++_nextWindowId;
-            // The main window keeps the legacy state key (the application id) so existing state files still load;
-            // a secondary window gets a per-id key so two windows can't corrupt each other's persisted geometry.
+            // Window state is per-app OS state, so it is keyed by the app's unique id (never the shared default
+            // ApplicationId); the main window keeps the bare key and a secondary window gets a per-id key so two
+            // windows can't corrupt each other's persisted geometry.
+            var appKey = _mainWindowOptions.AppUniqueId;
             var stateKey = isMain
-                ? _mainWindowOptions.ApplicationId
-                : $"{_mainWindowOptions.ApplicationId}.window{id.ToString(System.Globalization.CultureInfo.InvariantCulture)}";
+                ? appKey
+                : $"{appKey}.window{id.ToString(System.Globalization.CultureInfo.InvariantCulture)}";
             var window = new RynWindow(this, id, options, stateKey, isMain);
             _windows[id] = window;
             if (isMain) _mainWindowId = id;

@@ -169,7 +169,7 @@ public sealed class RynApplicationBuilder
             options.Url = devUrl;
 
         if (_useDefaultSingleInstanceId && options.SingleInstanceId is null)
-            options.SingleInstanceId = options.ResolveAppUniqueId(Assembly.GetEntryAssembly()?.GetName().Name);
+            options.SingleInstanceId = options.AppUniqueId;
 
         ValidateOptions(options);
         ApplyProcessWideOptions(options);

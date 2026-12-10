@@ -100,7 +100,7 @@ public sealed unsafe class RynWindow : IRynWindow, IDisposable
 
     /// <summary>Constructs a standalone window with no application host. Native operations are inert; used by
     /// tests that exercise the managed surface (events, accessor wiring) without a running event loop.</summary>
-    internal RynWindow(RynOptions options) : this(host: null, id: 0, options, options.ApplicationId, isMain: true) { }
+    internal RynWindow(RynOptions options) : this(host: null, id: 0, options, options.AppUniqueId, isMain: true) { }
 
     // Whether this is the first (main) window. The main window is created during saucer's launch (OnReady) and
     // loads its content before being shown; a secondary window is created after the loop is running and is shown

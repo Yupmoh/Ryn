@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Runtime.CompilerServices;
 
 namespace Ryn.Core;
@@ -300,22 +301,18 @@ public sealed class RynOptions
     internal bool IsSet(string propertyName) => _setProperties.Contains(propertyName);
 
     /// <summary>
-    /// An identity unique to this app, for per-app OS state such as the single-instance election and the
-    /// launch-at-login entry: <see cref="ApplicationId"/> when the app set one, otherwise the entry assembly
-    /// name. The unset <see cref="ApplicationId"/> default is shared by every Ryn app, so state keyed by it
-    /// would collide between unrelated apps.
+    /// The key for every piece of per-app state Ryn keeps outside the app: the single-instance election,
+    /// the launch-at-login entry, the store and window-state directories, and the sidecar lock directory.
+    /// It is <see cref="ApplicationId"/> when the app set one, otherwise the entry assembly name: the unset
+    /// <see cref="ApplicationId"/> default is shared by every Ryn app, so state keyed by it would collide
+    /// between unrelated apps. The native app id saucer receives still comes from <see cref="ApplicationId"/>.
     /// </summary>
-    /// <param name="entryAssemblyName">The entry assembly name; a parameter so tests can vary it.</param>
-    /// <exception cref="InvalidOperationException">No application id was set and the entry assembly name is unknown.</exception>
-    internal string ResolveAppUniqueId(string? entryAssemblyName)
-    {
-        if (IsSet(nameof(ApplicationId)))
-            return ApplicationId;
-        if (!string.IsNullOrWhiteSpace(entryAssemblyName))
-            return entryAssemblyName;
-        throw new InvalidOperationException(
-            "Set RynOptions.ApplicationId: the app has no identity of its own (the entry assembly name is unavailable).");
-    }
+    internal string AppUniqueId => ResolveAppUniqueId(Assembly.GetEntryAssembly()?.GetName().Name);
+
+    /// <summary><see cref="AppUniqueId"/> with the entry assembly name supplied (tests vary it). Without an
+    /// entry assembly name it falls back to <see cref="ApplicationId"/>.</summary>
+    internal string ResolveAppUniqueId(string? entryAssemblyName) =>
+        IsSet(nameof(ApplicationId)) || string.IsNullOrWhiteSpace(entryAssemblyName) ? ApplicationId : entryAssemblyName;
 
     private void Set<T>(ref T field, T value, [CallerMemberName] string propertyName = "")
     {

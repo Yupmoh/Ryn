@@ -344,18 +344,20 @@ public sealed class SingleInstanceApplicationTests
     }
 
     [Fact]
-    public void ResolveAppUniqueId_TwoAppsWithTheDefaultApplicationIdGetDifferentIds()
+    public void AppUniqueId_TwoAppsWithTheDefaultApplicationIdGetDifferentKeysAndAnExplicitIdWins()
     {
         // Both apps leave ApplicationId at the shared "com.ryn.app"; keyed by that they would elect each other
-        // and the second app would never open.
+        // (the second app would never open) and share window state, store and sidecar-lock directories.
         var first = new RynOptions().ResolveAppUniqueId("FirstApp");
         var second = new RynOptions().ResolveAppUniqueId("SecondApp");
-        first.Should().NotBe(second);
         first.Should().Be("FirstApp");
+        second.Should().Be("SecondApp");
 
         new RynOptions { ApplicationId = "com.example.set" }.ResolveAppUniqueId("FirstApp").Should().Be("com.example.set");
-        var missing = () => new RynOptions().ResolveAppUniqueId(null);
-        missing.Should().Throw<InvalidOperationException>().WithMessage("*ApplicationId*");
+        new RynOptions().ResolveAppUniqueId(null).Should().Be(RynOptions.DefaultApplicationId,
+            "without an entry assembly there is nothing more specific than the application id");
+        new RynOptions().AppUniqueId.Should().Be(System.Reflection.Assembly.GetEntryAssembly()!.GetName().Name);
+        new RynOptions { ApplicationId = "com.example.set" }.AppUniqueId.Should().Be("com.example.set");
     }
 
     [Fact]

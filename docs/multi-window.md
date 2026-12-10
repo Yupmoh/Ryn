@@ -82,6 +82,12 @@ A per-window subset of `RynOptions` (the app-global fields — `ApplicationId`,
 
 Provide exactly one of `Url` / `Html` / `ContentDirectory` for the window's content.
 
+Persisted window state lives in `<LocalApplicationData>/Ryn/<app key>/window-state.json` (secondary
+windows use `<app key>.window<Id>`). The app key is `RynOptions.ApplicationId` when the app sets one,
+otherwise the entry assembly name: the unset default `com.ryn.app` is shared by every Ryn app. The same key
+names the store directory, the single-instance election, the launch-at-login entry and the sidecar lock
+directory.
+
 ## JavaScript API
 
 All commands are invoked through the bridge and routed to the originating window:
