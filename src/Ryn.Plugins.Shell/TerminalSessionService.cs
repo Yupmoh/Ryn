@@ -441,7 +441,7 @@ public sealed class TerminalSessionService : IDisposable
 
     internal void StartLegacyRead(PtySession native, Action<ReadOnlyMemory<byte>> output, Action<int> exited)
     {
-        _ = Task.Run(() =>
+        _ = RunBlocking(() =>
         {
             var buffer = new byte[4096];
             try
@@ -462,9 +462,14 @@ public sealed class TerminalSessionService : IDisposable
                 native.CompleteLifetime();
                 exited(exit);
             }
-        }, CancellationToken.None);
+        });
     }
 
+    // waitpid and the polling PTY reads block for a session's whole life. On thread-pool threads they starve
+    // everything else the app runs there (IPC handlers, timers), so each one gets a dedicated thread.
+    private static Task RunBlocking(Action loop) =>
+        Task.Factory.StartNew(loop, CancellationToken.None,
+            TaskCreationOptions.LongRunning | TaskCreationOptions.DenyChildAttach, TaskScheduler.Default);
 
     public void Dispose()
     {
@@ -674,8 +679,8 @@ public sealed class TerminalSessionService : IDisposable
             _reserveGlobal = reserveGlobal;
             _releaseGlobal = releaseGlobal;
             _ = Task.Run(InputLoopAsync, CancellationToken.None);
-            _ = Task.Run(() => WaitForExitLoop(nativeDone), CancellationToken.None);
-            _ = Task.Run(() => ReadLoop(reserveGlobal, releaseGlobal), CancellationToken.None);
+            _ = RunBlocking(() => WaitForExitLoop(nativeDone));
+            _ = RunBlocking(() => ReadLoop(reserveGlobal, releaseGlobal));
         }
 
         internal TerminalAttachResult Attach(
