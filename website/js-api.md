@@ -66,6 +66,9 @@ and plugins emit include:
   `shell.pty` sessions;
 - `store.change` with `{ store, key, value }` on the main window's page after every store
   write, delete or clear (see the [store guide](../docs/store.md));
+- `app.secondInstance` with `{ args, workingDirectory }` on the main window when a second launch
+  of a single-instance app is forwarded; it is delivered only when `ryn.json` would allow an
+  `app.secondInstance` command (see the [desktop integration guide](../docs/desktop-integration.md));
 - notification activation events (see the [notifications guide](../docs/notifications.md))
   and the per-pane events in the [webview panes guide](../docs/webview-panes.md).
 

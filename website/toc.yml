@@ -14,6 +14,8 @@
       href: ../docs/store.md
     - name: HTTP fetch
       href: ../docs/http.md
+    - name: Desktop integration
+      href: ../docs/desktop-integration.md
     - name: Multi-window
       href: ../docs/multi-window.md
     - name: WebView panes

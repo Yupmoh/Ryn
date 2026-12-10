@@ -405,6 +405,7 @@ const knownPrefixOrder = [
   "menubar",
   "badge",
   "globalShortcut",
+  "autostart",
   "webviewPane",
   "updater",
 ];

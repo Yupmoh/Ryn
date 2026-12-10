@@ -13,6 +13,8 @@
   href: store.md
 - name: HTTP fetch
   href: http.md
+- name: Desktop integration
+  href: desktop-integration.md
 - name: Multi-window
   href: multi-window.md
 - name: WebView panes

@@ -24,6 +24,7 @@ cd MyApp && ryn dev
 | [Dev loop](../docs/dev-loop.md) | `ryn dev` rebuilds, reloads in place, and can start your frontend dev server. |
 | [Store](../docs/store.md) | Persistent JSON key-value settings with change events. |
 | [HTTP fetch](../docs/http.md) | Scoped, SSRF-guarded `http.fetch` for calling remote APIs from the page. |
+| [Desktop integration](../docs/desktop-integration.md) | Single-instance apps and launch at login (`Ryn.Plugins.Autostart`). |
 | [WebView panes](../docs/webview-panes.md) | Real embedded browser panes inside your window. |
 | [Custom title bars](../docs/custom-title-bars.md) | Overlay title bars, drag regions, traffic lights. |
 | [Window backdrop](../docs/window-backdrop.md) | Blur / acrylic / mica materials. |
