@@ -41,7 +41,8 @@
   ],
   "build": {
     "output": "_site",
-    "template": ["default", "modern"],
+    // website/template only adds public/main.css on top of the stock modern theme.
+    "template": ["default", "modern", "template"],
     "content": [
       {
         "files": ["api/**.yml", "api/**.md"],
@@ -71,15 +72,15 @@
         "src": "."
       },
       {
-        "files": ["assets/logo.png"],
+        "files": ["assets/icon-128.png"],
         "src": ".."
       }
     ],
     "globalMetadata": {
       "_appTitle": "Ryn",
       "_appName": "Ryn",
-      "_appLogoPath": "assets/logo.png",
-      "_appFaviconPath": "assets/logo.png",
+      "_appLogoPath": "assets/icon-128.png",
+      "_appFaviconPath": "assets/icon-128.png",
       "_appFooter": "&copy; 2026 Moh. Ryn is MIT licensed. Built with <a href=\"https://dotnet.github.io/docfx\">docfx</a>.",
       "_enableSearch": true,
       "_gitContribute": {

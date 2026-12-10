@@ -1,0 +1,7 @@
+/* The modern theme renders the navbar logo at its intrinsic size; keep the app icon
+   at navbar height. */
+#logo {
+  height: 2rem;
+  width: auto;
+  margin-right: 0.5rem;
+}
