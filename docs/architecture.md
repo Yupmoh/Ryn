@@ -108,7 +108,7 @@ foreach (var plugin in _plugins)
 
 **4. Event loop**: `saucer_application_run()` blocks the calling thread until the application exits. On macOS, this is the AppKit run loop on the main thread.
 
-**5. Shutdown**: When the window closes, `OnWindowClosed` fires, which calls `saucer_application_quit()`. The run loop returns, `DisposeNative()` frees all saucer handles, and `RunAsync()` completes.
+**5. Shutdown**: When the window closes, `OnWindowClosed` fires, which calls `saucer_application_quit()`. The run loop returns, `DisposeNative()` frees all saucer handles, and `RunAsync()` completes. Ctrl+C and, on macOS and Linux, SIGTERM take the same path: `RunAsync` cancels the signal's default action and quits the loop, so shutdown and `ProcessExit` handlers run. Since .NET 10 the runtime no longer does this for SIGTERM, which would otherwise kill the app on the spot.
 
 ### Window events
 

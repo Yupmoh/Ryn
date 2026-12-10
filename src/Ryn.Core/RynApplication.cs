@@ -112,16 +112,15 @@ public sealed partial class RynApplication : IAsyncDisposable
 
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
 
-        // Capture the handler so it can be unsubscribed in finally: otherwise it leaks, stacks on a second
-        // RunAsync, and — because `using` disposes cts on return — a late Ctrl+C would call Cancel() on a
-        // disposed CTS (ObjectDisposedException).
-        ConsoleCancelEventHandler cancelHandler = (_, e) =>
+        // Ctrl+C and SIGTERM both cancel the default termination and quit the event loop, so the app shuts
+        // down normally (see ShutdownSignals). Disposed in finally: otherwise the handlers leak, stack on a
+        // second RunAsync, and (because `using` disposes cts on return) a late signal would call Cancel()
+        // on a disposed CTS (ObjectDisposedException).
+        var shutdownSignals = new ShutdownSignals(() =>
         {
-            e.Cancel = true;
             try { cts.Cancel(); }
             catch (ObjectDisposedException) { }
-        };
-        Console.CancelKeyPress += cancelHandler;
+        });
 
         UnhandledExceptionEventHandler? domainHandler = null;
         EventHandler<UnobservedTaskExceptionEventArgs>? taskHandler = null;
@@ -234,7 +233,7 @@ public sealed partial class RynApplication : IAsyncDisposable
             _running = false;
             lock (s_runningLock) { if (ReferenceEquals(s_running, this)) s_running = null; }
             if (NativeGuard.UnhandledSink == RaiseUnhandled) NativeGuard.UnhandledSink = null;
-            Console.CancelKeyPress -= cancelHandler;
+            shutdownSignals.Dispose();
             if (domainHandler is not null) AppDomain.CurrentDomain.UnhandledException -= domainHandler;
             if (taskHandler is not null) TaskScheduler.UnobservedTaskException -= taskHandler;
             devReloadListener?.Dispose();

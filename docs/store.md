@@ -75,8 +75,9 @@ succeed; there is simply nobody to notify.
   `rename(2)`, so the store file always exists, and the directory is fsynced afterwards so the
   rename itself is durable. If a crash leaves only the backup, the next start loads it.
 - Pending writes are flushed when the service is disposed and when the process exits normally
-  (`app.Run()` returning from `Main` is enough). A crash or a killed process can lose at most the
-  last debounce window.
+  (`app.Run()` returning from `Main` is enough). Ctrl+C and, on macOS and Linux, SIGTERM (`kill`,
+  systemd, logout) shut a Ryn app down that way too. A crash or a killed process (SIGKILL) can lose
+  at most the last debounce window.
 - Size limits: `store.set` refuses a write that would exceed `MaxValueBytes` per value or
   `MaxStoreBytes` per store file, and values nested more than 63 levels deep.
 - **A corrupt file is never silently wiped.** If a store file fails to parse at load, it is moved
