@@ -231,7 +231,7 @@ internal static class Program
                 Build and run the project in the current directory with hot reload.
 
                 Frontend changes (wwwroot/) reload the page in the running app in place:
-                no restart, state preserved. C# changes rebuild and restart the app.
+                no restart, the app process keeps its state. C# changes rebuild and restart the app.
 
                 A frontend dev server can be started automatically from ryn.json:
                   { "dev": { "command": "npm run dev", "url": "http://localhost:5173" } }

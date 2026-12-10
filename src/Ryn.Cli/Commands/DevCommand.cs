@@ -46,6 +46,10 @@ internal static class DevCommand
     // initial build resolves it.
     private static string _outputDir = string.Empty;
 
+    // The framework a multi-targeted project is built and run for (passed as `-f`); null for the usual
+    // single-target project, which builds without it.
+    private static string? _framework;
+
     // The in-place reload channel: a per-run random token plus a loopback port the child app listens
     // on. _reloadToken is null when the channel is unavailable (port pick failed), and frontend changes
     // then fall back to the old restart-the-app behavior.
@@ -54,7 +58,7 @@ internal static class DevCommand
     private static int _reloadPort;
 
     // The URL the webview should load when ryn dev started a configured frontend dev server
-    // (devCommand/devUrl in ryn.json); null in static wwwroot and Vite (--vite) modes.
+    // (dev.command/dev.url in ryn.json); null in static wwwroot and Vite (--vite) modes.
     private static Uri? _devServerUrl;
 
     internal static int Execute(ReadOnlySpan<string> args)
@@ -77,92 +81,29 @@ internal static class DevCommand
         var wwwrootDir = Path.Combine(projectDir, "wwwroot");
         var frontendDir = Path.Combine(projectDir, "frontend");
 
-        // Vite mode is on when the user passes `--vite`, or when the project looks like a Vite
-        // project (a frontend/ with a vite.config.* or an npm "dev" script). In that mode the
-        // webview points at the Vite dev server instead of static wwwroot files.
-        _viteMode = HasFlag(args, "--vite") || IsViteProject(frontendDir);
-
-        // A configured frontend dev server (ryn.json `dev` section) is the non-Vite flavor of the same
-        // workflow: `ryn dev` starts the command, waits for devUrl, and points the webview at it.
-        DevServerSettings? devServer = null;
-        if (!_viteMode)
+        // A configured frontend dev server (ryn.json `dev` section) starts with `ryn dev`, which waits for
+        // dev.url and points the webview at it. Explicit configuration wins over Vite auto-detection;
+        // only an explicit `--vite` overrides it.
+        var devServer = ReadDevServerSettings(projectDir);
+        var forceVite = HasFlag(args, "--vite");
+        if (forceVite && devServer is not null)
         {
-            var rynJsonPath = Path.Combine(projectDir, "ryn.json");
-            if (File.Exists(rynJsonPath))
-            {
-                try
-                {
-                    devServer = DevSettingsParser.Parse(File.ReadAllText(rynJsonPath), message =>
-                        Console.Error.WriteLine($"  {message}"));
-                }
-                catch (IOException)
-                {
-                    // Unreadable ryn.json: run without a dev server, like an absent one.
-                }
-            }
+            Console.Error.WriteLine("  --vite given: ignoring the dev section in ryn.json.");
+            devServer = null;
         }
+
+        // Vite mode is on when the user passes `--vite`, or when the project looks like a Vite
+        // project (a frontend/ with a vite.config.* or an npm "dev" script) and configures no dev
+        // server. In that mode the webview points at the Vite dev server instead of static wwwroot files.
+        _viteMode = forceVite || (devServer is null && IsViteProject(frontendDir));
 
         Console.WriteLine($"Ryn dev mode — {projectName}");
         Console.WriteLine();
 
-        // Initial build
-        if (!Build(projectDir))
-        {
-            Console.Error.WriteLine("Initial build failed.");
-            return 1;
-        }
-
-        _outputDir = ResolveOutputDir(projectDir);
-
-        // Start the frontend dev server before launching the app so the webview has something to load.
-        if (_viteMode)
-            StartVite(frontendDir);
-        else if (devServer is not null)
-        {
-            _devServerUrl = devServer.Url;
-            StartConfiguredDevServer(projectDir, devServer);
-        }
-
-        // Reserve the in-place reload channel before the app launches: the child gets the port and a
-        // per-run token via environment variables and binds a loopback-only listener (dev builds only).
-        SetupReloadChannel();
-
-        // Launch app
-        LaunchApp(projectDir, projectName);
-
-        // Setup C# file watcher. Deleted/Renamed are included so removing or moving a source file
-        // also triggers a rebuild (a stale build would otherwise keep the deleted type alive).
-        using var csWatcher = new FileSystemWatcher(projectDir, "*.cs")
-        {
-            IncludeSubdirectories = true,
-            NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName,
-        };
-        csWatcher.Changed += (_, e) => OnSourceChanged(projectDir, projectName, e.FullPath);
-        csWatcher.Created += (_, e) => OnSourceChanged(projectDir, projectName, e.FullPath);
-        csWatcher.Deleted += (_, e) => OnSourceChanged(projectDir, projectName, e.FullPath);
-        csWatcher.Renamed += (_, e) => OnSourceChanged(projectDir, projectName, e.FullPath);
-        csWatcher.EnableRaisingEvents = true;
-
-        // Setup frontend (wwwroot) file watcher. In Vite mode the UI is served by the Vite dev
-        // server (which has its own HMR), so wwwroot is the production output and is not watched.
-        FileSystemWatcher? frontendWatcher = null;
-        if (!_viteMode && Directory.Exists(wwwrootDir))
-        {
-            frontendWatcher = new FileSystemWatcher(wwwrootDir)
-            {
-                IncludeSubdirectories = true,
-                NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName | NotifyFilters.DirectoryName,
-            };
-            frontendWatcher.Changed += (_, e) => OnFrontendChanged(projectDir, projectName, e.FullPath);
-            frontendWatcher.Created += (_, e) => OnFrontendChanged(projectDir, projectName, e.FullPath);
-            frontendWatcher.Deleted += (_, e) => OnFrontendChanged(projectDir, projectName, e.FullPath);
-            frontendWatcher.Renamed += (_, e) => OnFrontendChanged(projectDir, projectName, e.FullPath);
-            frontendWatcher.EnableRaisingEvents = true;
-            Console.WriteLine("Watching wwwroot/ for frontend changes (in-place page reload)");
-        }
-
         // Tear the child app and dev server down on every exit path, not just Ctrl+C: a closed
         // terminal (SIGHUP) or `kill` (SIGTERM) would otherwise orphan the launched app (CLI-19).
+        // Registered before anything is started, so a signal during the initial build or the dev
+        // server's startup wait still stops whatever was already running.
         using var exitEvent = new ManualResetEventSlim(false);
 
         void Shutdown(string reason)
@@ -212,8 +153,77 @@ internal static class DevCommand
             }
         }
 
+        FileSystemWatcher? csWatcher = null;
+        FileSystemWatcher? frontendWatcher = null;
         try
         {
+            // One MSBuild evaluation resolves the output directory (and, for a multi-targeted project,
+            // the framework to build and run), so a net11.0 app is launched from its real bin/Debug/net11.0.
+            var buildTarget = MsBuildQuery.ResolveDevBuildTarget(_dotnet, projectDir);
+            _framework = buildTarget.Framework;
+            if (_framework is not null)
+                Console.WriteLine($"  Multi-targeted project: building and running {_framework}");
+
+            // Initial build
+            if (!Build(projectDir))
+            {
+                if (_shuttingDown)
+                    return 0;
+
+                Console.Error.WriteLine("Initial build failed.");
+                return 1;
+            }
+
+            _outputDir = buildTarget.OutputDir is { } outputDir && Directory.Exists(outputDir)
+                ? outputDir
+                : Path.Combine(projectDir, "bin", "Debug", "net10.0"); // query failed: the legacy guess
+
+            // Start the frontend dev server before launching the app so the webview has something to load.
+            if (_viteMode)
+                StartVite(frontendDir);
+            else if (devServer is not null)
+            {
+                _devServerUrl = devServer.Url;
+                StartConfiguredDevServer(projectDir, devServer);
+            }
+
+            // Reserve the in-place reload channel before the app launches: the child gets the port and a
+            // per-run token via environment variables and binds a loopback-only listener (dev builds only).
+            SetupReloadChannel();
+
+            // Launch app
+            LaunchApp(projectDir, projectName);
+
+            // Setup C# file watcher. Deleted/Renamed are included so removing or moving a source file
+            // also triggers a rebuild (a stale build would otherwise keep the deleted type alive).
+            csWatcher = new FileSystemWatcher(projectDir, "*.cs")
+            {
+                IncludeSubdirectories = true,
+                NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName,
+            };
+            csWatcher.Changed += (_, e) => OnSourceChanged(projectDir, projectName, e.FullPath);
+            csWatcher.Created += (_, e) => OnSourceChanged(projectDir, projectName, e.FullPath);
+            csWatcher.Deleted += (_, e) => OnSourceChanged(projectDir, projectName, e.FullPath);
+            csWatcher.Renamed += (_, e) => OnSourceChanged(projectDir, projectName, e.FullPath);
+            csWatcher.EnableRaisingEvents = true;
+
+            // Setup frontend (wwwroot) file watcher. In Vite mode the UI is served by the Vite dev
+            // server (which has its own HMR), so wwwroot is the production output and is not watched.
+            if (!_viteMode && Directory.Exists(wwwrootDir))
+            {
+                frontendWatcher = new FileSystemWatcher(wwwrootDir)
+                {
+                    IncludeSubdirectories = true,
+                    NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName | NotifyFilters.DirectoryName,
+                };
+                frontendWatcher.Changed += (_, e) => OnFrontendChanged(projectDir, projectName, e.FullPath);
+                frontendWatcher.Created += (_, e) => OnFrontendChanged(projectDir, projectName, e.FullPath);
+                frontendWatcher.Deleted += (_, e) => OnFrontendChanged(projectDir, projectName, e.FullPath);
+                frontendWatcher.Renamed += (_, e) => OnFrontendChanged(projectDir, projectName, e.FullPath);
+                frontendWatcher.EnableRaisingEvents = true;
+                Console.WriteLine("Watching wwwroot/ for frontend changes (in-place page reload)");
+            }
+
             Console.WriteLine("Watching for changes... (Ctrl+C to stop)");
             Console.WriteLine();
 
@@ -224,8 +234,9 @@ internal static class DevCommand
             foreach (var registration in signalRegistrations)
                 registration.Dispose();
 
-            DisposeTimers();
+            csWatcher?.Dispose();
             frontendWatcher?.Dispose();
+            DisposeTimers();
             // Belt-and-suspenders: ensure nothing is left running even if we exited the wait for an
             // unexpected reason without going through Shutdown().
             KillApp();
@@ -233,6 +244,25 @@ internal static class DevCommand
         }
 
         return 0;
+    }
+
+    /// <summary>Reads the optional <c>dev</c> section of the project's <c>ryn.json</c>, or null when there is none.</summary>
+    private static DevServerSettings? ReadDevServerSettings(string projectDir)
+    {
+        var rynJsonPath = Path.Combine(projectDir, "ryn.json");
+        if (!File.Exists(rynJsonPath))
+            return null;
+
+        try
+        {
+            return DevSettingsParser.Parse(File.ReadAllText(rynJsonPath), message =>
+                Console.Error.WriteLine($"  {message}"));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Unreadable ryn.json: run without a dev server, like an absent one.
+            return null;
+        }
     }
 
     private static bool HasFlag(ReadOnlySpan<string> args, string flag)
@@ -294,29 +324,15 @@ internal static class DevCommand
         psi.ArgumentList.Add("--nologo");
         psi.ArgumentList.Add("-v");
         psi.ArgumentList.Add("q");
+        if (_framework is not null)
+        {
+            psi.ArgumentList.Add("-f");
+            psi.ArgumentList.Add(_framework);
+        }
 
         var process = Process.Start(psi);
         process?.WaitForExit();
         return process?.ExitCode == 0;
-    }
-
-    /// <summary>
-    /// Resolves the real build output directory (e.g. <c>bin/Debug/net11.0</c> for a net11.0 app) by
-    /// asking MSBuild for the evaluated <c>OutputPath</c>, mirroring how the bundle command resolves
-    /// <c>PublishDir</c>. Falls back to the legacy <c>bin/Debug/net10.0</c> guess if the query fails.
-    /// </summary>
-    private static string ResolveOutputDir(string projectDir)
-    {
-        var queried = MsBuildQuery.QueryProperty(_dotnet, projectDir, "build --nologo -v q", "OutputPath");
-        if (queried is not null)
-        {
-            var resolved = Path.IsPathRooted(queried) ? queried : Path.Combine(projectDir, queried);
-            resolved = Path.TrimEndingDirectorySeparator(resolved);
-            if (Directory.Exists(resolved))
-                return resolved;
-        }
-
-        return Path.Combine(projectDir, "bin", "Debug", "net10.0");
     }
 
     /// <summary>
@@ -354,13 +370,8 @@ internal static class DevCommand
     }
 
     /// <summary>
-    /// Asks the running app (over the dev reload channel) to reload its page in place. Returns false
-    /// when the channel is disabled or the app did not accept the request, so the caller can fall back
-    /// to restarting the app.
-    /// </summary>
-    /// <summary>
     /// The reload handshake itself (internal for tests): connect to the app's dev reload listener,
-    /// present the per-run token, and return true when the app accepted the request.
+    /// present the per-run token, and return true only when the app replied <c>OK</c>.
     /// </summary>
     internal static bool SendReload(string token, int port)
     {
@@ -400,6 +411,11 @@ internal static class DevCommand
         }
     }
 
+    /// <summary>
+    /// Asks the running app (over the dev reload channel) to reload its page in place. Returns false
+    /// when the channel is disabled or the app did not accept the request, so the caller can fall back
+    /// to restarting the app.
+    /// </summary>
     private static bool SendReload()
     {
         string token;
@@ -438,7 +454,8 @@ internal static class DevCommand
         psi.ArgumentList.Add("run");
         psi.ArgumentList.Add("dev");
 
-        StartDevServer(psi, ViteDevUrl, "Vite dev server", "npm. Is Node.js installed and on PATH?");
+        StartDevServer(psi, ViteDevUrl, "Vite dev server",
+            $"is Node.js installed and on PATH? Run it manually: cd {frontendDir} && npm run dev");
     }
 
     /// <summary>
@@ -455,20 +472,24 @@ internal static class DevCommand
         };
 
         // Run through the platform shell so compound commands (`npm run dev`, `python -m http.server`,
-        // env-prefixing) work without re-implementing shell parsing.
+        // env-prefixing) work without re-implementing shell parsing. The command is passed through
+        // verbatim, never interpolated.
         if (OperatingSystem.IsWindows())
         {
+            // `cmd /s /c "<command>"`: /s strips exactly the outer quotes and runs the rest as written,
+            // so quotes inside the command survive (ArgumentList would escape them as \", which cmd does
+            // not understand). /d skips the registry AutoRun hook.
             psi.FileName = "cmd.exe";
-            psi.ArgumentList.Add("/c");
+            psi.Arguments = $"/d /s /c \"{devServer.Command}\"";
         }
         else
         {
             psi.FileName = "/bin/sh";
             psi.ArgumentList.Add("-c");
+            psi.ArgumentList.Add(devServer.Command);
         }
-        psi.ArgumentList.Add(devServer.Command);
 
-        StartDevServer(psi, devServer.Url, $"dev server ({devServer.Command})", "Check the dev.command in ryn.json.");
+        StartDevServer(psi, devServer.Url, $"dev server ({devServer.Command})", "check dev.command in ryn.json.");
     }
 
     /// <summary>
@@ -478,7 +499,7 @@ internal static class DevCommand
     /// </summary>
     private static void StartDevServer(ProcessStartInfo psi, Uri url, string label, string failureHint)
     {
-        if (IsPortOpen(url.Host, url.Port))
+        if (IsPortOpen(url.IdnHost, url.Port))
         {
             // A dev server is already listening (e.g. the user ran it themselves).
             Console.WriteLine($"  {label} already running at {url}");
@@ -490,7 +511,12 @@ internal static class DevCommand
         try
         {
             lock (_lock)
+            {
+                // Shutdown began during the initial build: start nothing nobody would stop.
+                if (_shuttingDown)
+                    return;
                 _devServerProcess = Process.Start(psi);
+            }
         }
         catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
         {
@@ -498,17 +524,17 @@ internal static class DevCommand
             return;
         }
 
-        if (WaitForPort(url.Host, url.Port, TimeSpan.FromSeconds(30)))
+        if (WaitForPort(url.IdnHost, url.Port, TimeSpan.FromSeconds(30)))
             Console.WriteLine($"  {label} ready at {url}");
-        else
+        else if (!_shuttingDown)
             Console.Error.WriteLine($"  {label} did not become ready at {url} within 30s.");
     }
 
-    /// <summary>Blocks until the TCP port accepts a connection, or the timeout elapses.</summary>
+    /// <summary>Blocks until the TCP port accepts a connection, the timeout elapses, or shutdown begins.</summary>
     private static bool WaitForPort(string host, int port, TimeSpan timeout)
     {
         var deadline = DateTime.UtcNow + timeout;
-        while (DateTime.UtcNow < deadline)
+        while (DateTime.UtcNow < deadline && !_shuttingDown)
         {
             // Give up early if the dev-server process died (e.g. a missing dependency).
             Process? devServer;
@@ -619,40 +645,57 @@ internal static class DevCommand
     }
 
     /// <summary>
-    /// Mirrors <c>wwwroot/</c> into the build output: copies new/changed files and, crucially,
-    /// deletes output files and directories whose source no longer exists. Without the delete pass a
-    /// removed asset would linger in the running app's content directory (CLI-12).
+    /// Mirrors <paramref name="sourceDir"/> (the project's <c>wwwroot/</c>) into <paramref name="targetDir"/>
+    /// (the output's): copies new and changed files and, crucially, deletes output files and directories
+    /// whose source no longer exists. Without the delete pass a removed asset would linger in the running
+    /// app's content directory (CLI-12). Returns true when the output changed.
     /// </summary>
-    private static void SyncFrontendFiles(string projectDir)
+    /// <remarks>
+    /// Unchanged files (same length and last-write time) are never copied again. Besides keeping a large
+    /// wwwroot cheap to sync, this is what ends the dev loop: on macOS, copying a file raises a change
+    /// event for its <em>source</em>, so re-copying everything on each change fed the watcher its own
+    /// echo and reloaded the page forever. Now the echo finds nothing to copy and reloads nothing.
+    /// </remarks>
+    internal static bool SyncFrontendFiles(string sourceDir, string targetDir)
     {
-        var sourceDir = Path.Combine(projectDir, "wwwroot");
-        var targetDir = Path.Combine(_outputDir, "wwwroot");
+        var changed = false;
 
         if (!Directory.Exists(sourceDir))
         {
             // The whole wwwroot was removed; clear the mirrored output so nothing stale is served.
             if (Directory.Exists(targetDir))
             {
-                try { Directory.Delete(targetDir, recursive: true); }
+                try { Directory.Delete(targetDir, recursive: true); changed = true; }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { /* best-effort */ }
             }
 
-            return;
+            return changed;
         }
 
         Directory.CreateDirectory(targetDir);
 
-        // Copy new/changed files.
+        // Copy new/changed files, stamping each copy with its source's write time so the next sync
+        // recognizes it as up to date.
         foreach (var sourceFile in Directory.EnumerateFiles(sourceDir, "*", SearchOption.AllDirectories))
         {
             var relativePath = sourceFile[sourceDir.Length..].TrimStart(Path.DirectorySeparatorChar);
             var targetFile = Path.Combine(targetDir, relativePath);
 
+            var source = new FileInfo(sourceFile);
+            var target = new FileInfo(targetFile);
+            if (target.Exists && target.Length == source.Length && target.LastWriteTimeUtc == source.LastWriteTimeUtc)
+                continue;
+
             var targetFileDir = Path.GetDirectoryName(targetFile);
             if (targetFileDir is not null)
                 Directory.CreateDirectory(targetFileDir);
 
-            try { File.Copy(sourceFile, targetFile, overwrite: true); }
+            try
+            {
+                File.Copy(sourceFile, targetFile, overwrite: true);
+                File.SetLastWriteTimeUtc(targetFile, source.LastWriteTimeUtc);
+                changed = true;
+            }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { /* best-effort */ }
         }
 
@@ -663,7 +706,7 @@ internal static class DevCommand
             var sourceFile = Path.Combine(sourceDir, relativePath);
             if (!File.Exists(sourceFile))
             {
-                try { File.Delete(targetFile); }
+                try { File.Delete(targetFile); changed = true; }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { /* best-effort */ }
             }
         }
@@ -676,10 +719,12 @@ internal static class DevCommand
             var sourceSubDir = Path.Combine(sourceDir, relativePath);
             if (!Directory.Exists(sourceSubDir))
             {
-                try { Directory.Delete(targetSubDir, recursive: true); }
+                try { Directory.Delete(targetSubDir, recursive: true); changed = true; }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { /* best-effort */ }
             }
         }
+
+        return changed;
     }
 
     private static void OnSourceChanged(string projectDir, string projectName, string filePath)
@@ -746,19 +791,24 @@ internal static class DevCommand
         if (_shuttingDown)
             return;
 
-        Console.WriteLine("  Frontend change detected.");
-        Console.WriteLine("  Syncing wwwroot (no rebuild)...");
-
+        bool changed;
         lock (_lock)
         {
             if (_shuttingDown)
                 return;
 
-            SyncFrontendFiles(projectDir);
+            changed = SyncFrontendFiles(Path.Combine(projectDir, "wwwroot"), Path.Combine(_outputDir, "wwwroot"));
         }
 
-        // Preferred path: ask the running app to reload its page in place (CMP-07), the window,
-        // process and page state all survive. The app re-runs its current navigation, so scheme-
+        // Nothing differed from the output: a save that changed nothing, or the event macOS raises on a
+        // file the previous sync copied from. Reloading for it would loop forever.
+        if (!changed)
+            return;
+
+        Console.WriteLine("  Frontend change synced to the output (no rebuild).");
+
+        // Preferred path: ask the running app to reload its page in place (CMP-07); the window and the
+        // app process (with its C# state) survive. The app re-runs its current navigation, so scheme-
         // served wwwroot content, local-server content and dev-server URLs all pick up the change.
         if (SendReload())
         {

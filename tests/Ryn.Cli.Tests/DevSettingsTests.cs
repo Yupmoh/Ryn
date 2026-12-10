@@ -76,6 +76,34 @@ public sealed class DevSettingsTests
         warning.Should().NotBeNull();
     }
 
+    [Theory]
+    [InlineData("http://example.com:5173")]
+    [InlineData("http://192.168.1.20:5173")]
+    [InlineData("https://localhost:5173")]
+    public void Parse_NonLoopbackOrHttpsUrl_WarnsAndReturnsNull(string value)
+    {
+        // The app only honors an http loopback dev URL (its origin gets IPC), so anything else would
+        // silently never load: say so up front.
+        string? warning = null;
+        var settings = DevSettingsParser.Parse(
+            $$"""{ "dev": { "command": "npm run dev", "url": "{{value}}" } }""",
+            message => warning = message);
+
+        settings.Should().BeNull();
+        warning.Should().Contain("loopback");
+    }
+
+    [Theory]
+    [InlineData("http://127.0.0.1:8000", "http://127.0.0.1:8000/")]
+    [InlineData("http://[::1]:8000", "http://[::1]:8000/")]
+    public void Parse_LoopbackIpUrl_IsAccepted(string value, string expected)
+    {
+        DevSettingsParser.Parse(
+            $$"""{ "dev": { "command": "python3 -m http.server 8000", "url": "{{value}}" } }""",
+            _ => { })!
+            .Url.AbsoluteUri.Should().Be(expected);
+    }
+
     [Fact]
     public void Parse_EmptyValues_WarnsAndReturnsNull()
     {
@@ -97,53 +125,52 @@ public sealed class DevSettingsTests
             .Should().BeNull();
     }
 
-    // --- reload handshake ---
+    // --- reload handshake (against a stand-in for the app's listener) ---
 
-    [Fact]
-    public async Task SendReload_AuthorizedToken_ReceivesTokenAndRepliesTrue()
+    [Theory]
+    [InlineData("OK\n", true)]
+    [InlineData("DENIED\n", false)]
+    [InlineData("FAILED\n", false)]
+    [InlineData("", false)]
+    public async Task SendReload_SendsTheTokenLineAndSucceedsOnlyOnOk(string reply, bool expected)
     {
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
         var port = ((IPEndPoint)listener.LocalEndpoint).Port;
 
-        // The CLI handshake runs concurrently with the fake app-side listener below.
+        // The CLI handshake blocks, so it runs beside the stand-in listener below.
         var sendTask = Task.Run(() => DevCommand.SendReload("the-token", port));
 
-        using var client = await listener.AcceptTcpClientAsync();
-        using var stream = client.GetStream();
-        var buffer = new byte[64];
-        var read = await stream.ReadAsync(buffer);
-        var request = Encoding.ASCII.GetString(buffer, 0, read);
-        await stream.WriteAsync(Encoding.ASCII.GetBytes("OK\n"));
+        string request;
+        using (var client = await listener.AcceptTcpClientAsync())
+        {
+            var stream = client.GetStream();
+            var buffer = new byte[64];
+            int length = 0, read;
+            while (Array.IndexOf(buffer, (byte)'\n', 0, length) < 0 &&
+                   (read = await stream.ReadAsync(buffer.AsMemory(length))) > 0)
+                length += read;
+            request = Encoding.ASCII.GetString(buffer, 0, length);
+            await stream.WriteAsync(Encoding.ASCII.GetBytes(reply));
+        }
+
+        request.Should().Be("the-token\n");
         #pragma warning disable CA2007, xUnit1030 // xUnit forbids ConfigureAwait(false) in tests; CA2007 demands it. Existing tests suppress CA2007 regions too.
-        (await sendTask.ConfigureAwait(false)).Should().BeTrue();
+        (await sendTask.ConfigureAwait(false)).Should().Be(expected);
         #pragma warning restore CA2007, xUnit1030
     }
 
     [Fact]
-    public async Task SendReload_DeniedReply_ReturnsFalse()
+    public void SendReload_NothingListening_ReturnsFalse()
     {
-        using var listener = new TcpListener(IPAddress.Loopback, 0);
-        listener.Start();
-        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        // A dead app must be reported as "reload failed" so the CLI restarts it instead of hanging.
+        int port;
+        using (var listener = new TcpListener(IPAddress.Loopback, 0))
+        {
+            listener.Start();
+            port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        }
 
-        var sendTask = Task.Run(() => DevCommand.SendReload("the-token", port));
-
-        using var client = await listener.AcceptTcpClientAsync();
-        using var stream = client.GetStream();
-        var buffer = new byte[64];
-        var read = await stream.ReadAsync(buffer);
-        read.Should().BeGreaterThan(0);
-        #pragma warning disable CA2007, xUnit1030 // xUnit forbids ConfigureAwait(false) in tests; CA2007 demands it. Existing tests suppress CA2007 regions too.
-        (await sendTask.ConfigureAwait(false)).Should().BeFalse();
-        #pragma warning restore CA2007, xUnit1030
-    }
-
-    [Fact]
-    public void SendReload_ConnectionRefused_ReturnsFalse()
-    {
-        // Port 1 on loopback is virtually never listening; a dead app must be reported as
-        // "reload failed" so the CLI restarts it instead of hanging.
-        DevCommand.SendReload("the-token", 1).Should().BeFalse();
+        DevCommand.SendReload("the-token", port).Should().BeFalse();
     }
 }
