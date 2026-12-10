@@ -130,7 +130,11 @@ public sealed class HttpFetchService : IDisposable
             {
                 if (!IsRedirect(response.StatusCode) || response.Headers.Location is not { } location)
                 {
-                    var bytes = await ReadBodyAsync(response, cancellationToken).ConfigureAwait(false);
+                    // HEAD, 204 and 304 responses never carry a body, whatever their Content-Length says
+                    // about the resource, so they are not held to MaxResponseBytes.
+                    var bytes = method == "HEAD" || response.StatusCode is HttpStatusCode.NoContent or HttpStatusCode.NotModified
+                        ? []
+                        : await ReadBodyAsync(response, cancellationToken).ConfigureAwait(false);
                     return BuildResult(response, current, bytes, asBase64);
                 }
 

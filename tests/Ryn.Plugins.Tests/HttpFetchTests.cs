@@ -661,6 +661,26 @@ public sealed class HttpFetchTests
         var act = () => Fetch(service, server.UrlBase + "hello", responseType: "blob");
         act.Should().Throw<ArgumentException>().WithMessage("*responseType*");
     }
+
+    [Fact]
+    public void Head_IsNotHeldToTheResponseSizeLimit()
+    {
+        // A HEAD's Content-Length describes the resource, not a body that is sent.
+        using var server = new RawHttpServer("hello");
+        var options = new HttpOptions
+        {
+            AllowedSchemes = ["http"],
+            AllowedScopes = { $"http://127.0.0.1:{server.Port}/**" },
+            AllowPrivateNetworks = true,
+            MaxResponseBytes = 2,
+        };
+        using var service = new HttpFetchService(options);
+
+        var result = Fetch(service, $"http://127.0.0.1:{server.Port}/big-file", "HEAD");
+
+        result.GetProperty("status").GetInt32().Should().Be(200);
+        result.GetProperty("body").GetProperty("text").GetString().Should().BeEmpty();
+    }
 }
 
 // xunit only discovers collection definitions on public types, hence the CA1515 suppression.
