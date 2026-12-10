@@ -34,15 +34,17 @@ public static class GlobMatcher
     }
 
     /// <summary>
-    /// True if <paramref name="path"/> matches <paramref name="pattern"/>. Both are compared after
-    /// normalizing directory separators to '/'. Case sensitivity follows <paramref name="ignoreCase"/>.
+    /// True if <paramref name="path"/> matches <paramref name="pattern"/>. A '\' in the pattern is read as a
+    /// directory separator; in the path only on Windows, where it is one. On Unix '\' is an ordinary filename
+    /// character, so <c>/data\x</c> names an entry of <c>/</c> and must not match <c>/data/**</c>.
+    /// Case sensitivity follows <paramref name="ignoreCase"/>.
     /// </summary>
     public static bool IsMatch(string pattern, string path, bool ignoreCase)
     {
         ArgumentNullException.ThrowIfNull(pattern);
         ArgumentNullException.ThrowIfNull(path);
         var normalizedPattern = Normalize(pattern);
-        var normalizedPath = Normalize(path);
+        var normalizedPath = Path.DirectorySeparatorChar == '\\' ? Normalize(path) : path;
         var regex = GetOrBuildRegex(normalizedPattern, ignoreCase);
         try
         {

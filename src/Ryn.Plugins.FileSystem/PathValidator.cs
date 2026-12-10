@@ -83,7 +83,7 @@ public sealed class PathValidator
         }
         foreach (var allowed in _options.AllowedPaths)
         {
-            if (GlobMatcher.IsGlob(allowed) ? GlobMatcher.IsMatch(allowed, canonical.Replace('\\', '/'), IgnoreCase) : RynPath.IsContainedIn(canonical, Canonicalize(allowed), PathComparison)) return canonical;
+            if (GlobMatcher.IsGlob(allowed) ? GlobMatcher.IsMatch(allowed, canonical, IgnoreCase) : RynPath.IsContainedIn(canonical, Canonicalize(allowed), PathComparison)) return canonical;
         }
         throw new UnauthorizedAccessException($"Access denied: path '{path}' is not within any allowed directory");
     }

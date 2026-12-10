@@ -28,6 +28,17 @@ public sealed class GlobMatcherTests
         GlobMatcher.IsMatch("/Data/*", "/data/x", ignoreCase: false).Should().BeFalse();
     }
 
+    // On Unix '\' is an ordinary filename character: "/data\sub\file.txt" is one entry of "/", not a file inside
+    // "/data", so reading it as a separator would let a request out of a "/data/**" scope.
+    [Fact]
+    public void IsMatch_TreatsBackslashInPathAsSeparatorOnlyOnWindows()
+    {
+        var windows = OperatingSystem.IsWindows();
+
+        GlobMatcher.IsMatch("/data/**", "/data\\sub\\file.txt", ignoreCase: false).Should().Be(windows);
+        GlobMatcher.IsMatch("/data/*", "/data/a\\b.txt", ignoreCase: false).Should().Be(!windows);
+    }
+
     [Fact]
     public void IsGlob_DetectsMetacharacters()
     {

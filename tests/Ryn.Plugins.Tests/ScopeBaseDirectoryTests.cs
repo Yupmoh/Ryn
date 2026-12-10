@@ -92,21 +92,31 @@ public sealed class ScopeBaseDirectoryTests : IDisposable
     }
 
     // Separators that are only "encoded" — percent-escapes, which are never decoded, and on Unix a backslash,
-    // which is a filename character there — must not let a request out of the anchored scope.
+    // which is a filename character there — must not let a request out of the anchored scope, whether the
+    // scope is a plain directory or the glob the loader produces for "<scope>/**".
     [Theory]
-    [InlineData("{scope}%2F..%2F..%2Foutside.txt")]
-    [InlineData("{scope}/..%2F..%2Foutside.txt")]
-    [InlineData("{scope}/..%5C..%5Coutside.txt")]
-    [InlineData("{scope}\\..\\..\\outside.txt")]
-    [InlineData("{scope}/sub\\..\\..\\..\\outside.txt")]
-    public void EncodedSeparatorRequest_CannotLeaveAnchoredScope(string template)
+    [InlineData("{scope}%2F..%2F..%2Foutside.txt", false)]
+    [InlineData("{scope}%2F..%2F..%2Foutside.txt", true)]
+    [InlineData("{scope}/..%2F..%2Foutside.txt", false)]
+    [InlineData("{scope}/..%2F..%2Foutside.txt", true)]
+    [InlineData("{scope}/..%5C..%5Coutside.txt", false)]
+    [InlineData("{scope}/..%5C..%5Coutside.txt", true)]
+    [InlineData("{scope}\\..\\..\\outside.txt", false)]
+    [InlineData("{scope}\\..\\..\\outside.txt", true)]
+    [InlineData("{scope}\\planted.txt", false)]
+    [InlineData("{scope}\\planted.txt", true)]
+    [InlineData("{scope}/sub\\..\\..\\..\\outside.txt", false)]
+    [InlineData("{scope}/sub\\..\\..\\..\\outside.txt", true)]
+    public void EncodedSeparatorRequest_CannotLeaveAnchoredScope(string template, bool globScope)
     {
         var request = template.Replace("{scope}", _scope, StringComparison.Ordinal);
+        var allowed = globScope ? _appScope.Replace('\\', '/') + "/**" : _scope;
+        var validator = new PathValidator(new FileSystemOptions { AllowedPaths = [allowed] });
 
         string resolved;
         try
         {
-            resolved = RelativeScopeValidator().Resolve(request);
+            resolved = validator.Resolve(request);
         }
         catch (UnauthorizedAccessException)
         {

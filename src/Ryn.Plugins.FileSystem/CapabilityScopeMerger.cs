@@ -42,7 +42,7 @@ internal static class CapabilityScopeMerger
                 // Containment uses the one canonical helper (PAP-23); the host case policy it carries
                 // (RynPath.HostComparison) is the same ordinal/ordinal-ignore-case split as the glob path.
                 var within = GlobMatcher.IsGlob(allowed)
-                    ? GlobMatcher.IsMatch(allowed, resolved.Replace('\\', '/'), ignoreCase)
+                    ? GlobMatcher.IsMatch(allowed, resolved, ignoreCase)
                     : RynPath.IsContainedIn(resolved, PathValidator.Canonicalize(allowed), RynPath.HostComparison);
                 if (within)
                 {

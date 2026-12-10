@@ -129,8 +129,9 @@ against the current working directory, which depends on how the app was launched
 Request paths sent by the page are **normalized before matching**: a leading `~` or `$HOME`
 expands to the user's home directory, a relative path is resolved against the app directory,
 `..` segments are collapsed, and symlinks are resolved at every component. Only the resulting
-canonical path is checked against the scope, so `..`, a symlink or a percent-encoded separator
-(which is never decoded) cannot reach outside it.
+canonical path is checked against the scope, so `..`, a symlink, a percent-encoded separator
+(which is never decoded) or, on macOS and Linux, a backslash (an ordinary filename character
+there) cannot reach outside it.
 
 ```json
 "fs": { "allow": ["readTextFile"], "scope": ["$APP_DATA/content/**"] }
