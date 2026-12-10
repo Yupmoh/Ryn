@@ -21,7 +21,12 @@ ryn dev --vite
 ```
 
 This scaffolds a C# backend with a `frontend/` directory containing a vanilla
-TypeScript + Vite project.
+TypeScript + Vite project. Framework starters are also built in:
+`--template react`, `--template vue`, and `--template svelte` (see
+[Framework templates](#framework-templates-react-vue-svelte) below). When `ryn
+new` runs in an interactive terminal without a template flag, it shows a picker;
+in scripts and CI (non-TTY stdin) it defaults to the plain HTML scaffold without
+prompting, exactly as before templates existed.
 
 `ryn dev --vite` starts (and forwards the output of) the Vite dev server for you
 and points the webview at it — you do not need a second terminal running
@@ -162,29 +167,48 @@ export async function greet(name: string): Promise<string> {
 }
 ```
 
-## Using a Framework (Vue, React, Svelte, etc.)
+## Framework templates (React, Vue, Svelte)
 
-The `--vite` flag scaffolds a vanilla TypeScript project. To use a framework,
-replace the `frontend/` directory with a framework-specific Vite template and
-keep two things:
+`ryn new` ships three framework starters, all TypeScript + Vite building into
+`wwwroot`:
 
-1. **`vite.config.ts`** must set `build.outDir` to `'../wwwroot'`:
+```bash
+ryn new MyApp --template react
+ryn new MyApp --template vue
+ryn new MyApp --template svelte
+```
+
+Each scaffold is the proven `samples/VueApp` wiring adapted per framework:
+
+- **react**: React 19 + `@vitejs/plugin-react`; `src/main.tsx` and `src/App.tsx`.
+- **vue**: Vue 3 SFCs + `@vitejs/plugin-vue`; typechecked with vue-tsc (pinned to
+  the `@typescript/typescript6` classic compiler via `scripts/vue-tsc.cjs`, since
+  TypeScript 7 removed the API vue-tsc needs).
+- **svelte**: Svelte 5 (runes) + `@sveltejs/vite-plugin-svelte` with
+  `vitePreprocess` for TypeScript inside `.svelte` files.
+
+What is shared by all three (and the vanilla `--vite` starter):
+
+1. `frontend/vite.config.ts` sets `build.outDir` to `'../wwwroot'`, so the build
+   lands where Ryn's `ContentDirectory` expects it:
    ```typescript
    export default defineConfig({
-     plugins: [vue()],  // or react(), svelte(), etc.
-     server: {
-       port: 5173,
-       strictPort: true,
-     },
-     build: {
-       outDir: '../wwwroot',
-       emptyOutDir: true,
-     },
+     plugins: [react()],  // or vue(), svelte()
+     server: { port: 5173, strictPort: true },
+     build: { outDir: '../wwwroot', emptyOutDir: true },
    });
    ```
+2. Typed `window.__ryn` declarations ship as `frontend/src/ryn.d.ts`, matching
+   the bridge Ryn injects into every page (`invoke`, `on`, `off`).
+3. The C# backend is byte-identical to the plain scaffold except `Program.cs`,
+   which opens the Vite dev server URL when launched with `--vite` (what
+   `ryn dev` does), so `ryn dev`, `ryn build`, and `dotnet build` all work
+   unchanged.
+4. Dependencies are pinned to current minimal versions in `package.json`.
 
-2. **`window.__ryn`** is available globally. Add the type declarations from
-   `ryn.d.ts` to your project's type roots or `env.d.ts`.
+For any other framework (Preact, Solid, ...), start from the vanilla starter and
+keep the two points above: the `outDir: '../wwwroot'` build config and the
+`ryn.d.ts` type declarations.
 
 See `samples/VueApp/` for a complete Vue 3 example with typed IPC wrappers,
 components, and source-generated JSON serialization.

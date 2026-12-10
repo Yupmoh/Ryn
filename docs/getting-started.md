@@ -76,15 +76,32 @@ Creating Ryn project 'MyApp'...
 
 Project names must start with a letter and contain only letters, digits, and underscores.
 
-### Vite frontend (optional)
+### Frontend templates
 
-If you prefer a Vite + TypeScript frontend instead of plain HTML:
+The plain HTML scaffold above is the default. `ryn new` can also scaffold a
+frontend toolchain with `--template`:
 
 ```bash
-ryn new MyApp --vite
+ryn new MyApp --template react
+ryn new MyApp --template vue
+ryn new MyApp --template svelte
+ryn new MyApp --template vite    # vanilla TypeScript (same as the legacy --vite flag)
 ```
 
-This creates an additional `frontend/` directory with a Vite project, TypeScript config, and typed `window.__ryn` declarations.
+Each Vite-family scaffold adds a `frontend/` directory with a Vite + TypeScript
+project that builds into `wwwroot/`, plus typed `window.__ryn` declarations in
+`frontend/src/ryn.d.ts`. After scaffolding:
+
+```bash
+cd MyApp/frontend && npm install && npm run build
+cd ..
+ryn dev            # or: ryn dev --vite
+```
+
+In an interactive terminal, `ryn new` without a template flag shows a picker
+(press enter for plain HTML). In scripts and CI (stdin not a terminal) it
+scaffolds plain HTML without prompting, so existing invocations keep working.
+See `docs/vite-integration.md` for the full workflow.
 
 ## 3. Project Structure
 

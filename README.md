@@ -194,6 +194,13 @@ cd MyApp
 ryn dev
 ```
 
+```bash
+ryn new MyApp --template react   # or vue, svelte, vite; an interactive picker runs in a terminal
+cd MyApp/frontend && npm install && npm run build
+cd ..
+ryn dev
+```
+
 Or from source:
 ```bash
 dotnet run --project src/Ryn.Cli -- new MyApp
