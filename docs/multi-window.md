@@ -128,6 +128,13 @@ title-bar drag/ignore rectangles follow the same rule.
 `x`, `y`, `isMaximized`, `resizable`, `devTools`, and one of `url` / `html` /
 `contentDirectory`. Omitted fields fall back to the window defaults.
 
+A window opened over a content directory serves it as the app's trusted page, with the IPC
+bridge and the app's capabilities. So a page-supplied `contentDirectory` must lie inside the
+app's own `ContentDirectory`. A relative path is taken from that root. The path is canonicalized
+with symlinks resolved, and anything that ends up outside the root (`/`, the home folder, `..`, a
+symlink pointing out) is rejected. An app without a `ContentDirectory` rejects the field. C# code
+calling `OpenWindow` is not restricted.
+
 ## Capabilities
 
 The `window` commands are governed by the capability system like any other. Grant

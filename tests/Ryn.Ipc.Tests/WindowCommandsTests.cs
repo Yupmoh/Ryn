@@ -124,6 +124,7 @@ public sealed class WindowCommandsTests
         var services = new ServiceCollection();
         services.AddSingleton(new CurrentWindowAccessor(new NativeApplicationAccessor()));
         services.AddSingleton<IRynWindowManager>(manager);
+        services.AddSingleton(new RynOptions());
         services.AddWindowCommands();
         var provider = services.BuildServiceProvider();
         var dispatcher = new RynCommandDispatcher(
@@ -168,6 +169,7 @@ public sealed class WindowCommandsTests
         var services = new ServiceCollection();
         services.AddSingleton(new CurrentWindowAccessor(new NativeApplicationAccessor()));
         services.AddSingleton(Substitute.For<IRynWindowManager>());
+        services.AddSingleton(new RynOptions());
         services.AddWindowCommands();
         var provider = services.BuildServiceProvider();
 

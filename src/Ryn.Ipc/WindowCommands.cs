@@ -1,5 +1,6 @@
 using System.Globalization;
 using Ryn.Core;
+using Ryn.Core.Internal;
 
 namespace Ryn.Ipc;
 
@@ -9,11 +10,13 @@ internal sealed class WindowCommands
 {
     private readonly CurrentWindowAccessor _windows;
     private readonly IRynWindowManager _manager;
+    private readonly RynOptions _appOptions;
 
-    public WindowCommands(CurrentWindowAccessor windows, IRynWindowManager manager)
+    public WindowCommands(CurrentWindowAccessor windows, IRynWindowManager manager, RynOptions appOptions)
     {
         _windows = windows;
         _manager = manager;
+        _appOptions = appOptions;
     }
 
     [RynCommand("window.close")]
@@ -130,7 +133,9 @@ internal sealed class WindowCommands
     /// Opens a new window and returns its id. Each field is an optional named argument so JS calls it naturally
     /// as <c>window.__ryn.invoke('window.open', { title, width, height, html })</c>; omitted fields fall back to
     /// the window defaults. Provide one of <paramref name="url"/>/<paramref name="html"/>/
-    /// <paramref name="contentDirectory"/> for the window's content.
+    /// <paramref name="contentDirectory"/> for the window's content. A page-supplied
+    /// <paramref name="contentDirectory"/> must lie inside the app's own content root (see
+    /// <see cref="ResolvePageContentDirectory"/>).
     /// </summary>
     [RynCommand("window.open")]
     public string Open(
@@ -157,8 +162,30 @@ internal sealed class WindowCommands
         if (devTools is { } d) options.DevTools = d;
         if (url is not null && Uri.TryCreate(url, UriKind.Absolute, out var parsed)) options.Url = parsed;
         if (html is not null) options.Html = html;
-        if (contentDirectory is not null) options.ContentDirectory = contentDirectory;
+        if (contentDirectory is not null) options.ContentDirectory = ResolvePageContentDirectory(contentDirectory);
 
         return _manager.OpenWindow(options).Id.ToString(CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>
+    /// A window's content directory is served as the app's trusted page, with the IPC bridge and the app's full
+    /// capability set, so a page may only open one over a directory inside the app's own content root
+    /// (<see cref="RynOptions.ContentDirectory"/>); otherwise a compromised page could serve <c>/</c> or the home
+    /// folder as trusted content. A relative path is taken from the content root. Both paths are canonicalized
+    /// with symlinks resolved, so neither <c>..</c> nor a symlink can step outside the root.
+    /// </summary>
+    private string ResolvePageContentDirectory(string requested)
+    {
+        if (_appOptions.ContentDirectory is not { } configuredRoot)
+            throw new UnauthorizedAccessException(
+                "window.open: contentDirectory is not allowed because the app does not serve a ContentDirectory");
+
+        var root = RynPath.Canonicalize(Path.GetFullPath(configuredRoot, AppContext.BaseDirectory));
+        var resolved = RynPath.Canonicalize(Path.GetFullPath(requested, root));
+        if (!RynPath.IsContainedIn(resolved, root, RynPath.HostComparison))
+            throw new UnauthorizedAccessException(
+                $"window.open: contentDirectory '{requested}' is outside the app's content directory");
+
+        return resolved;
     }
 }
