@@ -606,9 +606,12 @@ public sealed class SidecarLifecycleTests : IAsyncLifetime
     public async Task ShutdownCancelsPendingRestart(string operation)
     {
         var launchFile = Path.Combine(_tempDirectory, "launches.txt");
+        var exitFile = Path.Combine(_tempDirectory, "exit-after-start");
         var manager = CreateManager(Definition(
             "restart",
-            $"echo launch >> '{launchFile}'; echo ready; sleep 0.15; exit 7",
+            // Exit only once StartAsync has returned. A fixed sleep let a stalled runner see the first launch
+            // exit before startup finished, failing StartAsync instead of exercising the pending restart.
+            $"echo launch >> '{launchFile}'; echo ready; while [ ! -f '{exitFile}' ]; do sleep 0.01; done; exit 7",
             readiness: new SidecarLogReadinessProbe(new Regex("^ready$", RegexOptions.CultureInvariant)),
             identity: TokenIdentity(),
             restart: new SidecarRestartPolicy
@@ -618,6 +621,7 @@ public sealed class SidecarLifecycleTests : IAsyncLifetime
                 MaxDelay = TimeSpan.FromSeconds(3),
             }));
         await manager.StartAsync(new SidecarId("restart"));
+        await File.WriteAllTextAsync(exitFile, string.Empty);
         await WaitUntilAsync(
             () => manager.GetStatus(new SidecarId("restart")).State == SidecarState.Restarting,
             TimeSpan.FromSeconds(5));
