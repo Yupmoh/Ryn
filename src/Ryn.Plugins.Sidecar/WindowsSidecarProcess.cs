@@ -617,6 +617,54 @@ internal sealed partial class WindowsSidecarProcess : IDisposable
     [LibraryImport("kernel32.dll", SetLastError = true)]
     private static partial uint WaitForSingleObject(nint handle, uint milliseconds);
 
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [LibraryImport("kernel32.dll", SetLastError = true)]
+    private static partial nint OpenProcess(
+        uint desiredAccess,
+        [MarshalAs(UnmanagedType.Bool)] bool inheritHandle,
+        int processId);
+
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [LibraryImport("kernel32.dll", EntryPoint = "QueryFullProcessImageNameW", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static unsafe partial bool QueryFullProcessImageName(nint process, uint flags, char* exeName, ref uint size);
+
+    /// <summary>
+    /// Reads a process's executable path from the kernel (QueryFullProcessImageNameW, Win32 path form). Unlike
+    /// <see cref="Process.MainModule"/>, which walks the module list the loader builds inside the target and can
+    /// fail or see a partial list while a just-created process is still initializing, the image path is fixed when
+    /// the process is created and needs only limited query access. Returns null when the process cannot be opened.
+    /// </summary>
+    internal static unsafe string? TryGetImagePath(int processId)
+    {
+        const uint processQueryLimitedInformation = 0x00001000;
+        const int errorInsufficientBuffer = 122;
+
+        var process = OpenProcess(processQueryLimitedInformation, inheritHandle: false, processId);
+        if (process == 0)
+            return null;
+
+        try
+        {
+            var size = 1024u;
+            var buffer = stackalloc char[1024];
+            if (QueryFullProcessImageName(process, 0, buffer, ref size))
+                return new string(buffer, 0, (int)size);
+            if (Marshal.GetLastPInvokeError() != errorInsufficientBuffer)
+                return null;
+
+            // Long-path executables: Windows paths are at most 32,767 characters.
+            var longBuffer = new char[32768];
+            size = (uint)longBuffer.Length;
+            fixed (char* longPath = longBuffer)
+                return QueryFullProcessImageName(process, 0, longPath, ref size) ? new string(longPath, 0, (int)size) : null;
+        }
+        finally
+        {
+            CloseHandle(process);
+        }
+    }
+
     private static nint ReleaseOwnership(SafeFileHandle handle)
     {
         var rawHandle = handle.DangerousGetHandle();

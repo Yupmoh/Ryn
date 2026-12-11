@@ -935,6 +935,10 @@ public sealed class SidecarManager : ISidecarManager
             // closes, and readlink reads it fresh on every call.
             if (OperatingSystem.IsLinux())
                 return new FileInfo($"/proc/{process.Id}/exe").LinkTarget;
+            // On Windows, MainModule walks the loader's module list inside the target, which a process that is still
+            // initializing may not have built yet; the kernel records the image path at creation.
+            if (OperatingSystem.IsWindows())
+                return WindowsSidecarProcess.TryGetImagePath(process.Id);
             return process.MainModule?.FileName;
         }
         catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or
