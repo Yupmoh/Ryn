@@ -391,10 +391,12 @@ public sealed class SidecarManager : ISidecarManager
             ];
 #pragma warning restore CA2025
 
-            if (!SidecarProcessStartTime.TryReadStamp(process.Id, out var startStamp) ||
-                !SidecarProcessStartTime.TryReadUtc(process.Id, out var startTime))
+            if (!SidecarProcessStartTime.TryRead(process.Id, out var startStamp, out var startTime))
             {
-                throw new InvalidOperationException("The sidecar start time could not be read from the operating system.");
+                // The kernel drops the start record once the process is reaped; report that as the early exit it is.
+                throw new InvalidOperationException(HasOwnedExited(sidecar, process)
+                    ? $"Sidecar exited before readiness with code {SafeExitCode(sidecar, process)}."
+                    : "The sidecar start time could not be read from the operating system.");
             }
             var context = sidecar.CreateContext(process, instanceToken);
             await definition.Readiness.WaitUntilReadyAsync(context, cancellationToken)

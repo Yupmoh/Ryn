@@ -40,18 +40,30 @@ internal static partial class SidecarProcessStartTime
     /// one host <see cref="TryReadStamp"/> is the stable comparison. Elsewhere: the kernel-recorded start time
     /// (proc_pidinfo on macOS, GetProcessTimes on Windows).
     /// </summary>
-    internal static bool TryReadUtc(int processId, out DateTimeOffset startTimeUtc)
+    internal static bool TryReadUtc(int processId, out DateTimeOffset startTimeUtc) =>
+        TryRead(processId, out _, out startTimeUtc);
+
+    /// <summary>
+    /// Reads <see cref="TryReadStamp"/>'s stamp and <see cref="TryReadUtc"/>'s start time from one kernel record, so
+    /// a captured identity cannot mix two reads.
+    /// </summary>
+    internal static bool TryRead(int processId, out long stamp, out DateTimeOffset startTimeUtc)
     {
         startTimeUtc = default;
         if (!OperatingSystem.IsLinux())
         {
             if (!TryReadKernelStartTimeUtc(processId, out var startTime))
+            {
+                stamp = 0;
                 return false;
+            }
+
+            stamp = startTime.Ticks;
             startTimeUtc = TruncateToMilliseconds(new DateTimeOffset(startTime, TimeSpan.Zero));
             return true;
         }
 
-        if (!TryReadLinuxStartTicks(processId, out var startTicks) || !TryReadLinuxBootTimeSeconds(out var bootSeconds))
+        if (!TryReadLinuxStartTicks(processId, out stamp) || !TryReadLinuxBootTimeSeconds(out var bootSeconds))
             return false;
         var ticksPerSecond = (long)sysconf(LinuxClockTicksName).Value;
         if (ticksPerSecond <= 0)
@@ -59,8 +71,8 @@ internal static partial class SidecarProcessStartTime
 
         try
         {
-            var start = DateTimeOffset.FromUnixTimeSeconds(checked(bootSeconds + startTicks / ticksPerSecond))
-                .AddTicks(startTicks % ticksPerSecond * TimeSpan.TicksPerSecond / ticksPerSecond);
+            var start = DateTimeOffset.FromUnixTimeSeconds(checked(bootSeconds + stamp / ticksPerSecond))
+                .AddTicks(stamp % ticksPerSecond * TimeSpan.TicksPerSecond / ticksPerSecond);
             startTimeUtc = TruncateToMilliseconds(start);
             return true;
         }
