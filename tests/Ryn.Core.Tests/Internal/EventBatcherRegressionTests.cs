@@ -93,30 +93,36 @@ public sealed class EventBatcherRegressionTests
     }
 
     [Fact]
-    public void TimerFlush_WhenEmitThrowsTeardownException_DoesNotCrashProcess()
+    public async Task TimerFlush_WhenEmitThrowsTeardownException_DoesNotCrashProcess()
     {
         // Exercise the real 16ms timer path (not FlushNow): a throwing EmitEvent on a background flush must
         // not escape and tear down the process. We add an item, then wait (bounded) for the timer to have
         // attempted at least one emit, asserting no unhandled exception surfaced and nothing was counted.
         var webView = Substitute.For<IRynWebView>();
-        var emitAttempts = 0;
+        var firstEmit = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         webView.When(w => w.EmitEvent(Arg.Any<string>(), Arg.Any<string>()))
             .Do(_ =>
             {
-                Interlocked.Increment(ref emitAttempts);
+                firstEmit.TrySetResult();
                 throw new ObjectDisposedException("webview");
             });
 
         using var batcher = new EventBatcher(webView, "evt");
         batcher.Add("{\"x\":1}");
 
-        // Poll up to ~2s for the background timer to fire at least once. Deterministic in practice (timer is
-        // 16ms) without relying on a fixed sleep.
-        var deadline = DateTime.UtcNow.AddSeconds(2);
-        while (Volatile.Read(ref emitAttempts) == 0 && DateTime.UtcNow < deadline)
-            Thread.Yield();
+        // The flush timer runs on the thread pool, which a parallel test run can keep busy for seconds on a
+        // small CI runner. Await the first attempt instead of spinning this thread, with a generous bound.
+        var fired = true;
+        try
+        {
+            await firstEmit.Task.WaitAsync(TimeSpan.FromSeconds(15));
+        }
+        catch (TimeoutException)
+        {
+            fired = false;
+        }
 
-        emitAttempts.Should().BeGreaterThan(0, "the background flush timer should have attempted an emit");
+        fired.Should().BeTrue("the background flush timer should have attempted an emit");
         ((IEventMetrics)batcher).FlushedCount.Should().Be(0, "every emit threw, so nothing was delivered");
     }
 
